@@ -54,6 +54,11 @@ argument for other GPUs.
 
 ## Models
 
+4-bit is the default quantization level for every model here: Q4_K_M for GGUF,
+AWQ or NVFP4 4-bit for safetensors, and a 4-bit KV cache where the engine has
+one. It is the sweet spot between speed, VRAM and quality, so add a model at
+4 bits first and use a larger quant only when there is a measured reason to.
+
 ### SenseNova Loop 9B (`sensenova-loop-9b`)
 
 Runs the official GGUF files from `sensenova/SenseNova-Loop-9B-GGUF`, including
