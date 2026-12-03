@@ -1,0 +1,31 @@
+[server]
+listen = "0.0.0.0:8080"
+idle_unload_secs = 1800
+load_timeout_secs = 300
+
+[gpu]
+# VRAM the service may fill. Leave room for whatever else uses the GPU.
+vram_budget_mib = 22000
+
+[engines.llamacpp-sensenova-loop]
+command = ["/opt/engines/llamacpp-sensenova-loop/bin/llama-server"]
+env = { LD_LIBRARY_PATH = "/opt/engines/llamacpp-sensenova-loop/lib" }
+
+[[models]]
+id = "sensenova-loop-9b"
+engine = "llamacpp-sensenova-loop"
+# Estimate for Q4_K_M with the vision projector at this context size; check
+# against nvidia-smi after loading and adjust.
+vram_mib = 11000
+args = [
+    "--model", "/models/sensenova/SenseNova-Loop-9B-GGUF/SenseNova-Loop-9B-Q4_K_M.gguf",
+    "--mmproj", "/models/sensenova/SenseNova-Loop-9B-GGUF/mmproj-SenseNova-Loop-9B-F16.gguf",
+    "--alias", "sensenova-loop-9b",
+    "-c", "32768",
+    "-ngl", "99",
+    "-sm", "none",
+    "-fa", "on",
+    "-np", "1",
+    "--spec-type", "draft-mtp",
+    "--spec-draft-n-max", "3",
+]

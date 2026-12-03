@@ -164,6 +164,12 @@ impl Config {
 mod tests {
     use super::*;
 
+    #[test]
+    fn example_config_is_valid() {
+        let config = Config::from_toml_str(include_str!("../config/example.toml")).unwrap();
+        assert_eq!(config.models[0].id, "sensenova-loop-9b");
+    }
+
     const VALID: &str = r#"
 [gpu]
 vram_budget_mib = 22000
