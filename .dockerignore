@@ -2,3 +2,4 @@
 /temp
 /.git
 /config/config.toml
+/.env

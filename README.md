@@ -22,8 +22,8 @@ still loading waits up to `load_timeout_secs`.
 
 ## Configuration
 
-Copy `config/example.toml` to `config/config.toml` (gitignored) and adjust
-paths. The file is read from `--config`, `MODEL_SERVICE_CONFIG`, or
+Copy `config/example.toml` to `config/config.toml` and `.env.example` to `.env`
+(both gitignored) and adjust paths. The file is read from `--config`, `MODEL_SERVICE_CONFIG`, or
 `/etc/model-service/config.toml`.
 
 - `[engines.NAME]`: `command`, optional `env`, `listen_args` (default
@@ -42,9 +42,9 @@ see other processes' usage.
 ## Running
 
 ```sh
-cp compose.example.yaml compose.yaml
+cp .env.example .env
 cp config/example.toml config/config.toml
-MODEL_DIR=/path/to/models docker compose up -d --build
+docker compose up -d --build
 curl http://127.0.0.1:8090/v1/models
 ```
 
