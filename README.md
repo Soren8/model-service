@@ -97,10 +97,15 @@ Measured on an RTX 3090 with MTP at 4 draft tokens and 4 concurrent requests,
 The FP8 row needs changes not included here: LightLLM's FP8 KV kernels require
 an RTX 40 series or newer GPU.
 
-Contexts were allocated, not filled, so speed and output quality deep into a
-long context are unmeasured. The KV cache is one pool shared by all requests
+These speeds are for short prompts. With real 105K-token contexts the 4-bit KV
+cache falls to 15 tok/s for one request and 17 tok/s total for four, against 62
+and 99 for FP8: LightLLM's 4-bit attention kernel is slow once the cache is
+full. The KV cache is one pool shared by all requests
 (`--max_total_token_num`); `--max_req_total_len` caps a single request. Loading
 takes about 40 seconds. The engine adds roughly 15 GB to the image.
+
+Measurements for every model and engine tried, including speed at filled context lengths, are in
+[docs/benchmarks.md](docs/benchmarks.md).
 
 ## Adding an engine
 

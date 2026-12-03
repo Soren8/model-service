@@ -1,0 +1,163 @@
+# Benchmarks and engine notes
+
+Measurements taken on one RTX 3090 (24 GB, 936 GB/s, compute capability 8.6) on 2026-12-03.
+Unless a row says otherwise: 4-bit weights, temperature 0, 400 generated tokens, and a prompt of
+about 40 tokens. "Total" is the sum over parallel requests.
+
+The main lesson: **a context that is allocated costs nothing; a context that is filled costs most
+of the speed.** Every looped model here re-reads its KV cache once per loop for each token, so
+generation at 100K tokens of context is bound by memory bandwidth, and parallel requests cannot
+share that work. Short-prompt figures do not predict agent workloads. Always run the filled test
+(see [Method](#method)).
+
+## Filled-context results
+
+Real prompts of about 105K tokens per request (30K where stated).
+
+| Model | Engine | KV cache | Loops | Requests × context | Generation, each (tok/s) | Total (tok/s) | Prefill (tok/s) |
+|---|---|---|---|---|---|---|---|
+| Dory 4B | vLLM | FP8 | 2 | 1 × 108K | 80 | 80 | 2,293 |
+| Dory 4B | vLLM | FP8 | 2 | 4 × 108K | 39 | 156 | 2,294 |
+| Dory 4B | vLLM | FP8 | 4 | 4 × 108K | 16 | 63 | 1,333 |
+| Dory 4B | vLLM | BF16 | 4 | 1 × 108K | 38 | 38 | 912 |
+| Dory 4B | vLLM | FP8 | 4 | 1 × 32K | 67 | 67 | 2,326 |
+| Dory 4B | vLLM | BF16 | 4 | 1 × 32K | 43 | 43 | 2,448 |
+| Dory 4B | vLLM | `int4_per_token_head` | 4 | 1 × 32K | 29 | 29 | 1,380 |
+| Dory 4B | llama.cpp | q4_0 | 2 | 1 × 32K | 77 | 77 | 3,449 |
+| Dory 4B | llama.cpp | q4_0 | 2 | 4 × 108K | 16 | 64 | 2,271 |
+| SenseNova Loop 9B | LightLLM, MTP 4 | BF16 | 2 | 1 × 31K | 99 | 99 | 1,775 |
+| SenseNova Loop 9B | LightLLM, MTP 4 | BF16 | 2 | 1 × 105K | 66 | 66 | 1,395 |
+| SenseNova Loop 9B | LightLLM, MTP 4 | FP8 | 2 | 1 × 31K | 92 | 92 | 1,881 |
+| SenseNova Loop 9B | LightLLM, MTP 4 | FP8 | 2 | 1 × 105K | 62 | 62 | 1,652 |
+| SenseNova Loop 9B | LightLLM, MTP 4 | FP8 | 2 | 4 × 105K | 25 | 99 | 1,752 |
+| SenseNova Loop 9B | LightLLM, MTP 4 | int4, group 32 | 2 | 1 × 31K | 37 | 37 | 1,694 |
+| SenseNova Loop 9B | LightLLM, MTP 4 | int4, group 32 | 2 | 1 × 105K | 15 | 15 | 1,445 |
+| SenseNova Loop 9B | LightLLM, MTP 4 | int4, group 32 | 2 | 4 × 105K | 4.3 | 17 | 1,153 |
+
+Findings:
+
+- FP8 is the KV type to use at depth. It halves the bytes read per token against BF16 and both
+  engines' FP8 attention paths are fast. The 4-bit KV paths (vLLM `int4_per_token_head`, LightLLM
+  `int4kv`) hold far more tokens but their attention kernels are several times slower once the
+  context is filled.
+- Prefill is 1,400 to 2,400 tok/s for every combination, so a cold 100K prompt takes 45 to 75
+  seconds. Prefix caching hides this after the first turn.
+- Dory at depth wants 2 loops: 4 loops costs 2.5× with four full contexts.
+- The llama.cpp four-request figure may be pessimistic; prompt-cache reuse on the timed pass was
+  not confirmed.
+- Output quality under FP8 or 4-bit KV was not measured, only speed.
+
+## KV capacity on 24 GB
+
+| Model | Engine | KV cache | Capacity |
+|---|---|---|---|
+| Dory 4B | vLLM | BF16 | 360K to 420K tokens in one pool |
+| Dory 4B | vLLM | FP8 | 784K tokens in one pool (7 × 110K) |
+| Dory 4B | vLLM | `int4_per_token_head` | 1.6M tokens in one pool |
+| Dory 4B | llama.cpp, last-loop | q4_0 | 4 × 204,800 at 14.5 GB; 4 × 262,144 at 17.8 GB (4 loops) |
+| Dory 4B | llama.cpp, per-loop | q4_0 | 4 × 204,800 at 19.1 GB (2 loops); does not fit at 4 loops |
+| SenseNova Loop 9B | LightLLM | FP8 | 4 × 114,688 at 22.3 GB |
+| SenseNova Loop 9B | LightLLM | int4, group 8 | 4 × 163,840 at 23.0 GB |
+| SenseNova Loop 9B | LightLLM | int4, group 32 | 4 × 204,800 at 22.1 GB |
+
+Dory has 36 attention layers, of which only 9 are full attention; the other 27 keep a
+1,024-token window. vLLM allocates window layers per request, so short requests cost about four
+times more KV per token than long ones. Use last-loop KV (`recurrent_kv_cache_mode=last_loop`):
+per-loop multiplies the cache by the loop count.
+
+## Short-prompt results
+
+### Dory 4B, single request (tok/s)
+
+| Setup | 1 loop | 2 loops | 4 loops |
+|---|---|---|---|
+| llama.cpp PR #30306, Q4_K_M | 141 | 94 | 56 |
+| llama.cpp, NVIDIA Q5_K_M GGUF | | 61 | |
+| llama.cpp, NVFP4 GGUF | | 90 | |
+| vLLM PR #60149, NVFP4 | | 121 | 74 |
+| vLLM + Triton attention | | | 85 |
+| vLLM + fused decode kernels | 150 | | 90 |
+| vLLM + wavefront, last-loop KV | | 183 | 173 |
+| vLLM + wavefront, per-loop KV | | | 157 |
+| vLLM, FP8 KV (FlashInfer) | | 128 | 79 |
+
+### Dory 4B, parallel requests (total tok/s, vLLM tuned stack, last-loop KV)
+
+| Loops | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 |
+|---|---|---|---|---|---|---|---|---|
+| 1 | | | | | | 4,478 | 5,321 | 5,893 |
+| 2 | 270 | 521 | 970 | 1,333 | 2,277 | 3,048 | 3,543 | 3,924 |
+| 4 | 166 | 320 | 599 | 895 | 1,407 | 1,845 | 2,115 | 2,337 |
+
+llama.cpp for comparison: 2 loops 197/282/397 at 2/4/8 and 832 at 16; 4 loops 119/171/240 at
+2/4/8. These totals need about 440 tokens of context per request; at 256 requests the BF16 pool is
+83% full.
+
+### SenseNova Loop 9B on LightLLM (AWQ)
+
+| Setup | Result |
+|---|---|
+| No speculation, 1 request | 63 tok/s |
+| MTP 2 / 3 / 4 / 6 drafts, 1 request | 110 / 138 / 143 / 130 |
+| DFlash2 3 / 5 / 7 drafts, 1 request (PyTorch FA3 fallback) | 89 / 101 / 110 |
+| No speculation, 8 slots: 1 / 2 / 4 / 8 requests | 63 / 116 / 220 / 374 |
+| MTP 3, 8 slots × 16K: 4 / 8 requests | 348 / 601 |
+| MTP 4, int4 KV group 32, 4 × 204,800: 1 / 4 requests | 125 / 257 |
+
+## Engine notes
+
+### Dory 4B
+
+- Only llama.cpp (unmerged PRs ggml-org/llama.cpp #30306 and #32970) and vLLM (PR
+  vllm-project/vllm #60149) support Dory. No support was found in LightLLM, SGLang, ExLlamaV3 or
+  TensorRT-LLM.
+- Dory has no MTP head. The 2DSD DFlash drafter (`minseo25/2dsd-dory1.0-4b-dflash-drafter`) targets
+  the BF16 checkpoint at 4 loops and runs through a research script; converting it for llama.cpp
+  fails without porting work.
+- Tuned vLLM stack: `chrisbennight/dory-vllm-experiments` at `dbdf4c3`, vLLM at
+  `55076950b6c155f384d6766d63563c3bc20a0e3f` plus that repository's
+  `patches/vllm-dory-fused-decode.patch`. Launch with `DORY_FUSED_DECODE=<repo>/kernels`,
+  `VLLM_USE_FLASHINFER_SAMPLER=0`, `--attention-backend TRITON_ATTN --async-scheduling` and
+  `--hf-overrides '{"n_recurrent_loops": 4, "recurrent_kv_cache_mode": "last_loop", "wavefront_decode": true}'`.
+- Wavefront decoding uses the model's own loop-1 prediction as the draft for the next token and
+  advances tokens at different loop depths in one pass. It runs only while a single request is
+  decoding; with two or more requests the scheduler turns it off. It is exact with per-loop KV and
+  approximate with last-loop KV.
+- The fused kernels are written for an RTX 4090. On a 3090 Triton cannot read `float8_e4m3`
+  (`fp8e4nv` needs compute capability 8.9), so the NVFP4 block scales must be widened when loaded.
+  In `kernels/dory_mlp.py` and `kernels/dory_attention.py`, after
+  `scale = checkpoint.get_tensor(f"{mixer}.{name}.weight_scale")`:
+
+  ```python
+  if torch.cuda.get_device_capability() < (8, 9):
+      scale = scale.to(torch.float16)
+  ```
+
+- FP8 KV in vLLM (`--kv-cache-dtype fp8`) works on the 3090 only with the FlashInfer backend,
+  which needs `nvcc` (`CUDA_HOME`), `ninja` and Python headers (`CPATH`) to build its kernels. The
+  Triton backend refuses FP8 KV below compute capability 8.9, so wavefront and the fused kernels
+  cannot currently be combined with FP8 KV on this card.
+- `--kv-cache-dtype turboquant_4bit_nc` has no attention backend for this model.
+- vLLM preallocates about 22.6 GB regardless of use (`--gpu-memory-utilization`).
+
+### SenseNova Loop 9B on LightLLM
+
+- GPU selection must be by index (`CUDA_DEVICE_ORDER=PCI_BUS_ID`); a GPU UUID breaks vLLM's
+  loader. `libcudart.so.12` must be on `LD_LIBRARY_PATH`.
+- FlashAttention-3 (`sglang-kernel`) is Hopper-only and crashes on the 3090. DFlash2 requires it; a
+  PyTorch fallback makes DFlash2 run but slower than MTP.
+- Triton backends work on the 3090 for BF16 and int4 KV. FP8 KV needs the FlashInfer backend, a
+  calibration file with a row for the MTP layer, and a PyTorch fallback for the FP8 KV write
+  kernel.
+- int4 KV group size: 8 gives 6 bits per value, 32 gives 4.5 bits per value.
+- The loop count is fixed at 2 by the checkpoint; whether the 1-loop output is usable for
+  wavefront-style drafting is untested.
+
+## Method
+
+- Short-prompt runs: N concurrent chat completions of 400 tokens after one warm-up request.
+- Filled-context runs: each request gets a distinct prompt of numbered pseudo-random log lines
+  sized to the target token count. Prefill speed is prompt tokens over time to first token.
+  Generation speed is measured on a second pass over the same prompts, served from the prefix
+  cache, so that no request is decoding while another is still reading its prompt. Timing a
+  parallel run in one pass understates generation speed several times over.
