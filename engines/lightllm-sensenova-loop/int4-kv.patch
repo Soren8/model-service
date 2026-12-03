@@ -1,0 +1,21 @@
+diff --git a/lightllm/models/qwen3next/model.py b/lightllm/models/qwen3next/model.py
+index 57de612..96c9576 100644
+--- a/lightllm/models/qwen3next/model.py
++++ b/lightllm/models/qwen3next/model.py
+@@ -103,7 +103,7 @@ class Qwen3NextTpPartModel(Qwen3MOEModel):
+         from lightllm.utils.torch_dtype_utils import get_torch_dtype
+ 
+         config = cls.normalize_model_config(model_config)
+-        assert args.llm_kv_type in ("None", "fp8kv_sph", "fp8kv_spt"), "unsupported Qwen3Next KV encoding"
++        assert args.llm_kv_type in ("None", "int4kv", "int8kv", "fp8kv_sph", "fp8kv_spt"), "unsupported Qwen3Next KV encoding"
+         cfg = Qwen3NextResourceConfig.from_model_config(config, args)
+         logical_layer_groups = tuple((model_logical_layer_ids[index],) for index in cfg.get_full_att_layer_indices())
+         if not logical_layer_groups:
+@@ -120,6 +120,7 @@ class Qwen3NextTpPartModel(Qwen3MOEModel):
+             kv_type=args.llm_kv_type,
+             page_size=args.page_size,
+             device="meta",
++            group_size=args.llm_kv_quant_group_size,
+         )
+         return [state]
+ 

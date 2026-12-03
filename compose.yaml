@@ -11,6 +11,7 @@ services:
               device_ids: ["${MODEL_SERVICE_GPU:-0}"]
               capabilities: [gpu, compute, utility]
     init: true
+    shm_size: 2gb
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MODEL_SERVICE_PORT:-8090}:8080"

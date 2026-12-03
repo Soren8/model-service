@@ -5,7 +5,7 @@ load_timeout_secs = 300
 
 [gpu]
 # VRAM the service may fill. Leave room for whatever else uses the GPU.
-vram_budget_mib = 22000
+vram_budget_mib = 23000
 
 [engines.llamacpp-sensenova-loop]
 command = ["/opt/engines/llamacpp-sensenova-loop/bin/llama-server"]
@@ -28,4 +28,41 @@ args = [
     "-np", "1",
     "--spec-type", "draft-mtp",
     "--spec-draft-n-max", "3",
+]
+
+[engines.lightllm-sensenova-loop]
+command = ["/opt/engines/lightllm-sensenova-loop/env/bin/python", "-u", "-m", "lightllm.server.api_server"]
+env = { PATH = "/opt/engines/lightllm-sensenova-loop/env/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", LOADWORKER = "1", TOKENIZERS_PARALLELISM = "false" }
+
+[[models]]
+id = "sensenova-loop-9b-lightllm"
+engine = "lightllm-sensenova-loop"
+# Measured on an RTX 3090: 22.1 GB with the context below allocated.
+vram_mib = 22200
+args = [
+    "--model_dir", "/models/sensenova/SenseNova-Loop-9B-AWQ",
+    "--model_name", "sensenova-loop-9b-lightllm",
+    "--tp", "1",
+    "--dp", "1",
+    "--data_type", "bfloat16",
+    # 4 concurrent requests of up to 204,800 tokens sharing one KV pool.
+    "--running_max_req_size", "4",
+    "--max_req_total_len", "204800",
+    "--max_total_token_num", "819712",
+    "--graph_max_batch_size", "4",
+    "--graph_max_len_in_batch", "204800",
+    "--batch_max_tokens", "512",
+    "--chunked_prefill_size", "512",
+    "--linear_att_cache_size", "8",
+    "--linear_att_ssm_data_type", "float32",
+    "--llm_prefill_att_backend", "triton",
+    "--llm_decode_att_backend", "triton",
+    "--llm_kv_type", "int4kv",
+    "--llm_kv_quant_group_size", "32",
+    "--mtp_mode", "eagle_with_att",
+    "--mtp_draft_model_dir", "/models/sensenova/SenseNova-Loop-9B-AWQ/mtp",
+    "--mtp_step", "4",
+    "--disable_vision",
+    "--disable_audio",
+    "--output_constraint_mode", "none",
 ]

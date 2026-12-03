@@ -30,6 +30,41 @@ RUN cmake -S /src -B /src/build \
     && cmake --install /src/build --prefix /opt/engine \
     && install -D -m 755 /src/build/bin/llama-server /opt/engine/bin/llama-server
 
+# SenseNova Loop support lives in an unmerged LightLLM pull request (ModelTC/LightLLM#1757).
+# This builds its branch at a pinned commit with the 4-bit KV cache patch.
+FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867 AS lightllm-sensenova-loop
+ARG LIGHTLLM_REPO=https://github.com/wangshiyu119/LightLLM.git
+ARG LIGHTLLM_REVISION=7826352c45143f6d4b2b081e20e7495adec4f8f4
+ARG LIGHTLLM_PYTHON_VERSION=3.10
+ARG LIGHTLLM_VLLM_VERSION=0.22.1
+ARG MICROMAMBA_VERSION=2.3.0
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl bzip2 git \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL "https://micro.mamba.pm/api/micromamba/linux-64/${MICROMAMBA_VERSION}" \
+    | tar -xj -C /usr/local bin/micromamba
+RUN micromamba create -y -p /opt/engines/lightllm-sensenova-loop/env -c conda-forge \
+    "python=${LIGHTLLM_PYTHON_VERSION}" pip \
+    && micromamba clean -ya
+RUN git init /opt/engines/lightllm-sensenova-loop/src \
+    && git -C /opt/engines/lightllm-sensenova-loop/src remote add origin "${LIGHTLLM_REPO}" \
+    && git -C /opt/engines/lightllm-sensenova-loop/src fetch --depth 1 origin "${LIGHTLLM_REVISION}" \
+    && git -C /opt/engines/lightllm-sensenova-loop/src checkout --detach FETCH_HEAD
+COPY engines/lightllm-sensenova-loop/int4-kv.patch /tmp/int4-kv.patch
+RUN git -C /opt/engines/lightllm-sensenova-loop/src apply /tmp/int4-kv.patch
+# LightLLM's AWQ path uses vLLM's kernels; vLLM's dependencies conflict with
+# the pinned requirements, so it is installed without them.
+RUN /opt/engines/lightllm-sensenova-loop/env/bin/pip install --no-cache-dir \
+    -r /opt/engines/lightllm-sensenova-loop/src/requirements.txt \
+    --extra-index-url https://download.pytorch.org/whl/cu130 \
+    && /opt/engines/lightllm-sensenova-loop/env/bin/pip install --no-cache-dir \
+    --no-deps "vllm==${LIGHTLLM_VLLM_VERSION}" \
+    && /opt/engines/lightllm-sensenova-loop/env/bin/pip install --no-cache-dir \
+    cbor2==6.3.0 gguf==0.19.0 openai-harmony==0.0.8 \
+    && /opt/engines/lightllm-sensenova-loop/env/bin/pip install --no-cache-dir \
+    --no-deps -e /opt/engines/lightllm-sensenova-loop/src
+
 FROM rust:1.98.0-slim-bookworm@sha256:1469a27c125cb5a3aebfa4f4e4665d935b02fb72cc093b2c974b3d740e43f157 AS service
 ARG BUILD_JOBS=2
 ENV CARGO_BUILD_JOBS=${BUILD_JOBS}
@@ -44,10 +79,12 @@ RUN cargo build --locked --release --bin model-service
 FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867
 ENV DEBIAN_FRONTEND=noninteractive \
     CUDA_DEVICE_ORDER=PCI_BUS_ID
+# gcc and libc6-dev: Triton compiles its kernel launchers at runtime.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates libgomp1 libstdc++6 \
+    ca-certificates libgomp1 libstdc++6 gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=llamacpp-sensenova-loop /opt/engine/ /opt/engines/llamacpp-sensenova-loop/
+COPY --from=lightllm-sensenova-loop /opt/engines/lightllm-sensenova-loop/ /opt/engines/lightllm-sensenova-loop/
 COPY --from=service /build/target/release/model-service /usr/local/bin/model-service
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/model-service"]

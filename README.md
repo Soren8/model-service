@@ -48,8 +48,8 @@ docker compose up -d --build
 curl http://127.0.0.1:8090/v1/models
 ```
 
-The NVIDIA Container Toolkit is required. The image is built for CUDA
-architecture 86 (RTX 30 series); override the `CUDA_ARCHITECTURES` build
+The NVIDIA Container Toolkit is required. The llama.cpp engine is built for
+CUDA architecture 86 (RTX 30 series); override the `CUDA_ARCHITECTURES` build
 argument for other GPUs.
 
 ## Models
@@ -65,6 +65,37 @@ commit pinned in the `Dockerfile`. That commit requires the canonical GGUF
 metadata keys, so GGUF files exported before the pull request settled may need
 re-downloading. The pull request adds no CUDA-specific kernels and its authors
 have not verified full numerical parity with the reference implementation.
+
+### SenseNova Loop 9B on LightLLM (`sensenova-loop-9b-lightllm`)
+
+Runs the official AWQ 4-bit checkpoint `sensenova/SenseNova-Loop-9B-AWQ`.
+Download the whole repository, including its `mtp/` directory, to
+`$MODEL_DIR/sensenova/SenseNova-Loop-9B-AWQ`. Text only: vision and audio are
+disabled.
+
+Engine `lightllm-sensenova-loop` is LightLLM built from the unmerged pull
+request [#1757](https://github.com/ModelTC/LightLLM/pull/1757) at the commit
+pinned in the `Dockerfile`, with `engines/lightllm-sensenova-loop/int4-kv.patch`
+applied. The patch lets this model use LightLLM's existing 4-bit KV cache and
+passes `--llm_kv_quant_group_size` through; groups of 32 store 4.5 bits per
+value.
+
+Measured on an RTX 3090 with MTP at 4 draft tokens and 4 concurrent requests,
+400-token generations:
+
+| KV cache | Context per request | VRAM | 1 request | 4 parallel (total) |
+|---|---|---|---|---|
+| FP8 | 114,688 | 22.3 GB | 137 tok/s | 283 tok/s |
+| 4-bit, groups of 8 | 163,840 | 23.0 GB | 125 tok/s | 246 tok/s |
+| 4-bit, groups of 32 (shipped) | 204,800 | 22.1 GB | 125 tok/s | 257 tok/s |
+
+The FP8 row needs changes not included here: LightLLM's FP8 KV kernels require
+an RTX 40 series or newer GPU.
+
+Contexts were allocated, not filled, so speed and output quality deep into a
+long context are unmeasured. The KV cache is one pool shared by all requests
+(`--max_total_token_num`); `--max_req_total_len` caps a single request. Loading
+takes about 40 seconds. The engine adds roughly 15 GB to the image.
 
 ## Adding an engine
 
