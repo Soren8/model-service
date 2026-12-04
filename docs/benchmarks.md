@@ -154,6 +154,21 @@ Same method; rows are in the CSV under the setup names given.
   fails at startup at both 60K and 32K `--max-model-len`: after 17.4 GiB of weights it tries to
   allocate a 12.25 GiB cache in `_init_minimal_kv_cache_for_profiling`.
 
+## Quality: Aider polyglot subset
+
+Aider's polyglot benchmark (`Aider-AI/aider` `5dc9490`, `Aider-AI/polyglot-benchmark`) run
+without Docker: `whole` edit format, two attempts per problem, 4 threads, a fixed 50-problem
+subset of the 225 (the unseeded shuffle in `benchmark.py` is seeded with 0), sampling left to the
+server. The subset is 13 Go, 11 Rust, 11 JavaScript, 9 Java, 3 Python, 3 C++.
+
+| Setup | Pass, first attempt | Pass within two attempts | By language (within two) |
+|---|---|---|---|
+| Qwen4-35B-A3B UD-IQ4_XS, llama.cpp `59b7165`, q4_0 KV, MTP, thinking on, temp 1.0 / top-p 0.95 / top-k 20 | 5/50 (10%) | 25/50 (50%) | Go 7/13, Rust 4/11, JavaScript 8/11, Java 3/9, Python 1/3, C++ 2/3 |
+
+No malformed responses or test timeouts; one problem exhausted the 50K context window given to
+Aider; mean 366 s per problem. A single run at temperature 1.0 on 50 problems: differences of a
+few problems between setups are within noise.
+
 ## Filled-context results
 
 Real prompts of about 105K tokens per request (30K where stated).
