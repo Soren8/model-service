@@ -107,6 +107,12 @@ Same method; rows are in the CSV under the setup names given.
   KV only, has no drafter, and holds the 3 GiB checkpoint as 16.2 GiB in memory. It is slower than
   vLLM and llama.cpp at every point. The four-request figures are four requests over two streams.
 - TensorFold has no 4-bit KV cache for any model: `--kv-cache` accepts `bf16` or `fp8`.
+- Qwen3.8-27B as AWQ INT4 (`avyukth/Qwen3.8-27B-AWQ-INT4`, 18.6 GB) leaves too little of the
+  24 GB for the general engines. SGLang 1.0.0 loads it at `--mem-fraction-static 0.86` (0.93
+  runs out of memory) with room for 18,161 tokens in total and decodes 46 tok/s at a 2K context
+  (`qwen27-sglang-awq`); longer prompts are rejected. vLLM (`55076950`, `--kv-cache-dtype fp8`)
+  fails at startup at both 60K and 32K `--max-model-len`: after 17.4 GiB of weights it tries to
+  allocate a 12.25 GiB cache in `_init_minimal_kv_cache_for_profiling`.
 
 ## Filled-context results
 
