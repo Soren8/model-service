@@ -96,6 +96,10 @@ Same method; rows are in the CSV under the setup names given.
 | Qwen3.8-27B, TensorFold, FP8 KV, 200K window, drafter dropped (`tf-qwen27-fp8-db4-1x200k`) | 2K / 105K / 190K | 49 / 27 / 20 | | 1,189 / 748 / 917 |
 | Dory 4B, TensorFold, BF16 per-loop KV, 2 loops, 2 × 110K (`tf-dory-l2-bf16-auto`) | 2K / 31K / 105K | 59 / 51 / 36 | 224 / 115 / 38 | 2,970 / 3,083 / 1,950 |
 | Qwen3.6-35B-A3B Q4_K_M, llama.cpp, q4_0 KV, 4 × 70K (`qwen36-35b-a3b-llamacpp-q4`) | 2K / 31K / 68K | 182 / 139 / 105 | 400 / 238 / 151 | |
+| Qwen4-35B-A3B UD-IQ4_XS, llama.cpp `59b7165`, q4_0 KV, 4 × 95K (`qwen4-35b-a3b-llamacpp-q4-4x95k`) | 2K / 31K / 94K | 121 / 98 / 69 | 294 / 180 / 98 | 2,892 / 3,624 / 5,087 |
+| Same, 1 × 380K (`qwen4-35b-a3b-llamacpp-q4-1x380k`) | 190K / 380K | 46 / 29 | | 3,208 / 4,797 |
+| Same with `--spec-type draft-mtp`, 4 × 50K (`qwen4-35b-a3b-llamacpp-q4-mtp-4x50k`) | 2K / 31K / 47K | 159 / 138 / 128 | 363 / 256 / 218 | |
+| Same with `--spec-type draft-mtp`, 1 × 120K (`qwen4-35b-a3b-llamacpp-q4-mtp-1x120k`) | 2K / 31K / 105K | 153 / 135 / 111 | | |
 
 - On TensorFold the DFlash2 drafter gives Qwen3.8-27B about 3 times the plain speed at every depth.
   One stream with the drafter needs 5.78 GiB at a 160K window and 7.02 GiB at 200K against 5.9 GiB
@@ -106,6 +110,16 @@ Same method; rows are in the CSV under the setup names given.
   this card it refuses `--kv-cache fp8` ("this CUDA family keeps bf16 caches"), supports per-loop
   KV only, has no drafter, and holds the 3 GiB checkpoint as 16.2 GiB in memory. It is slower than
   vLLM and llama.cpp at every point. The four-request figures are four requests over two streams.
+- Qwen4-35B-A3B (`unsloth/Qwen4-35B-A3B-GGUF`, `UD-IQ4_XS`) is a 20.5 GB model file plus an
+  11.5 GB n-gram embedding table (`per_layer_token_embd.weight`). llama.cpp keeps the table on
+  the CPU side, memory-mapped: the server's anonymous memory stays near 0.4 GB and the table uses
+  no VRAM. Do not pass `--mlock`. VRAM is 19.6 GB at an 8K context and 23.6 GB at 400K total, about
+  10 KB per token with q4_0 KV; 800K does not fit. The standard Q4_K_M model part is 23.7 GB and
+  leaves no room for context on 24 GB.
+- The MTP head is in the model file and is enabled with `--spec-type draft-mtp`. Its draft
+  context needs about 0.7 GB more, which did not fit beside 4 × 90K. The sweep prompt is
+  repetitive text, so the MTP gain on real code may differ. The 380K point filled the window and
+  generated only 62 tokens.
 - TensorFold has no 4-bit KV cache for any model: `--kv-cache` accepts `bf16` or `fp8`.
 - Qwen3.8-27B as AWQ INT4 (`avyukth/Qwen3.8-27B-AWQ-INT4`, 18.6 GB) leaves too little of the
   24 GB for the general engines. SGLang 1.0.0 loads it at `--mem-fraction-static 0.86` (0.93
