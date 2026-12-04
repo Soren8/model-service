@@ -248,6 +248,18 @@ llama.cpp for comparison: 2 loops 197/282/397 at 2/4/8 and 832 at 16; 4 loops 11
   model list has no Inkling 2 Mini or SenseNova Loop, and Dory appears only in its known issues.
 - KV options are BF16 and `--kv-cache fp8`; there is no 4-bit KV.
 
+### SGLang
+
+- Release 1.0.0 has model code for Qwen3.8-27B (the Qwen3.5 family, with MTP) and the first
+  Inkling, but none for Dory or SenseNova Loop.
+- Inkling 2 Mini needs the unmerged pull request sgl-project/sglang #51926 (head `ffc106d`). Its
+  Rust server failed to build here; copying the pull request's `python/sglang` over the installed
+  1.0.0 package loads the model code. It then refuses the RTX 3090 with either attention backend:
+  `NVFP4 expert computation requires an SM100, SM103 or SM107 GPU`. The official checkpoint
+  (`thinkingmachines/Inkling-2-Mini`, 19.5 GB of weights plus a 0.6 GB drafter) is the only format
+  it serves, so SGLang cannot run Inkling 2 Mini on this card.
+- The installed transformers 5.19.0 does not know `inkling2_loop`; 5.26.0 does.
+
 ### SenseNova Loop 9B on LightLLM
 
 - GPU selection must be by index (`CUDA_DEVICE_ORDER=PCI_BUS_ID`); a GPU UUID breaks vLLM's
