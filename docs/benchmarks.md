@@ -84,6 +84,30 @@ second pass, prefill from the first. Raw rows are in
   LightLLM with FP8 KV (52 against 62, and 69 against 99 total), which cannot go past 114K.
   The official `sensenova/SenseNova-Loop-9B-GGUF` Q4_K_M file does not load on this fork.
 
+### Follow-up runs
+
+Same method; rows are in the CSV under the setup names given.
+
+| Setup (CSV name) | Filled context | 1 request (tok/s) | 4 requests, total (tok/s) | Cold prefill (tok/s) |
+|---|---|---|---|---|
+| Qwen3.8-27B, TensorFold, FP8 KV, DFlash2, 160K window (`tf-qwen27-fp8-1x160k`) | 2K / 105K / 152K | 120 / 61 / 46 | | 1,181 / 740 / 1,372 |
+| Qwen3.8-27B, TensorFold, FP8 KV, `--drafter-bits 4`, 131K window (`tf-qwen27-fp8-db4-1x131k`) | 2K / 31K / 105K | 124 / 88 / 61 | | 1,199 |
+| Qwen3.8-27B, TensorFold, FP8 KV, `--no-drafts`, 131K window (`tf-qwen27-fp8-nodraft-1x131k`) | 2K / 31K / 105K | 42 / 34 / 21 | | 1,181 |
+| Qwen3.8-27B, TensorFold, FP8 KV, 200K window, drafter dropped (`tf-qwen27-fp8-db4-1x200k`) | 2K / 105K / 190K | 49 / 27 / 20 | | 1,189 / 748 / 917 |
+| Dory 4B, TensorFold, BF16 per-loop KV, 2 loops, 2 × 110K (`tf-dory-l2-bf16-auto`) | 2K / 31K / 105K | 59 / 51 / 36 | 224 / 115 / 38 | 2,970 / 3,083 / 1,950 |
+| Qwen3.6-35B-A3B Q4_K_M, llama.cpp, q4_0 KV, 4 × 70K (`qwen36-35b-a3b-llamacpp-q4`) | 2K / 31K / 68K | 182 / 139 / 105 | 400 / 238 / 151 | |
+
+- On TensorFold the DFlash2 drafter gives Qwen3.8-27B about 3 times the plain speed at every depth.
+  One stream with the drafter needs 5.78 GiB at a 160K window and 7.02 GiB at 200K against 5.9 GiB
+  available after the weights, so 160K is about the largest window that keeps it. Past that
+  TensorFold serves without drafts and says so only in its startup log.
+- `--drafter-bits 4` changed neither speed nor memory measurably here.
+- TensorFold serves Dory (NVFP4 checkpoint only) although it is not in its model list, but on
+  this card it refuses `--kv-cache fp8` ("this CUDA family keeps bf16 caches"), supports per-loop
+  KV only, has no drafter, and holds the 3 GiB checkpoint as 16.2 GiB in memory. It is slower than
+  vLLM and llama.cpp at every point. The four-request figures are four requests over two streams.
+- TensorFold has no 4-bit KV cache for any model: `--kv-cache` accepts `bf16` or `fp8`.
+
 ## Filled-context results
 
 Real prompts of about 105K tokens per request (30K where stated).
