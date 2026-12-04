@@ -133,6 +133,17 @@ Same method; rows are in the CSV under the setup names given.
   card: `Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` is a two-3090 tensor-parallel recipe with 12.0 GiB
   of weights per card, and the SGLang INT4 and NVFP4 builds keep the n-gram table on the GPU or
   target Blackwell. Both engines need unreleased Qwen4 builds (vLLM #71659, SGLang #55182).
+- vLLM with Qwen4 support (PR vllm-project/vllm#71659 at `605ea8b64`, installed with
+  `VLLM_USE_PRECOMPILED=1` against nightly `2c21c021a`, one-line `_custom_ops.py` patch for the
+  `enable_pdl` argument) serves `Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` on one 3090 only with
+  expert weights partly in host RAM. Text-only weights are 22.1 GiB; a plain load runs out of
+  memory. Required flags: `--language-model-only --engram-config.disk_offload true` (the default
+  pins the 19 GiB n-gram table in host RAM), `VLLM_USE_FLASHINFER_SAMPLER=0` (its JIT needs
+  `curand.h`), `--kv-cache-dtype fp8`. With `--cpu-offload-gb 2 --cpu-offload-params experts`
+  and CUDA graphs: 65 tok/s at 2K and 6K, prefill about 3,200 tok/s, KV pool 10,601 tokens
+  (`qwen4-vllm-w4a16-fp8-off2-graphs`). With 3 GiB offloaded and `--enforce-eager`: 25 tok/s,
+  KV pool 38,550 tokens (`qwen4-vllm-w4a16-fp8-off3`). llama.cpp on the same card: 121 tok/s
+  (153 with MTP) and 380K tokens.
 - TensorFold has no 4-bit KV cache for any model: `--kv-cache` accepts `bf16` or `fp8`.
 - Qwen3.8-27B as AWQ INT4 (`avyukth/Qwen3.8-27B-AWQ-INT4`, 18.6 GB) leaves too little of the
   24 GB for the general engines. SGLang 1.0.0 loads it at `--mem-fraction-static 0.86` (0.93
