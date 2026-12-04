@@ -120,6 +120,19 @@ Same method; rows are in the CSV under the setup names given.
   context needs about 0.7 GB more, which did not fit beside 4 × 90K. The sweep prompt is
   repetitive text, so the MTP gain on real code may differ. The 380K point filled the window and
   generated only 62 tokens.
+- TensorFold 1.3.8 does not serve Qwen4-35B-A3B (`no registered Zig family serves model_type
+  qwen4_moe`). Draft PR ashhart/TensorFold#6286 (`cbab8b759`, plus #6290 for `info`) builds for
+  sm_86 unpatched with Zig 0.17.0 (`zig build -Dgpu=sm_86`). With
+  `aakaashj/Qwen4-35B-A3B-TFQ-Balanced` (3.5-bit experts, 43 GB, FP8 n-gram table memory-mapped
+  from SSD) it loads on the 3090 at 20.9 GB with `--parallel 1 --prompt-cache-gib 0 --context
+  48000`, but is slow: about 21 tok/s decode at 2K and 31K, and prefill of about 70 tok/s (31 s
+  for 1.9K tokens, 420 s for 31K). The PR has BF16 KV only (23,680 bytes per token plus about
+  1.1 GiB per stream) and no MTP or drafter for Qwen4. The official
+  `TensorFold/Qwen4-35B-A3B-TFQ-Ultra` needs 22.1 GiB text-only.
+- For Qwen4-35B-A3B the published 4-bit checkpoints for vLLM and SGLang do not fit one 24 GB
+  card: `Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` is a two-3090 tensor-parallel recipe with 12.0 GiB
+  of weights per card, and the SGLang INT4 and NVFP4 builds keep the n-gram table on the GPU or
+  target Blackwell. Both engines need unreleased Qwen4 builds (vLLM #71659, SGLang #55182).
 - TensorFold has no 4-bit KV cache for any model: `--kv-cache` accepts `bf16` or `fp8`.
 - Qwen3.8-27B as AWQ INT4 (`avyukth/Qwen3.8-27B-AWQ-INT4`, 18.6 GB) leaves too little of the
   24 GB for the general engines. SGLang 1.0.0 loads it at `--mem-fraction-static 0.86` (0.93
