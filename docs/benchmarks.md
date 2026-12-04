@@ -255,6 +255,57 @@ the mean per stream, four requests the total):
   point, so their cold prefill figures past the first depth are overstated (here 7,512 against
   5,345 tok/s at 110K).
 
+### sm_86 kernel overlays
+
+`lulakien/qwen4-35b-a3b-2x3090` at `27e70cc` replaces vLLM files with kernels tuned for two
+RTX 3090s without NVLink. It targets the `vllm/vllm-openai:qwen4` image (vLLM
+`0.1.dev26393+gf247de72b`, a commit that is not public). Here the image's vLLM wheel layer was
+fetched over the registry API and installed into a virtualenv (torch 2.14.0+cu132, NCCL 2.31.2,
+Python 3.12), and the overlay files copied over the installed package. Same launch as above
+(FP8 KV, n-gram table on disk, utilization 0.875, 4 slots, 200K). CSV setups `qwen4-vllm-f247-*`.
+
+| | Stock, MTP 1 | a, MTP 1 | b, MTP 1 | c, MTP 2 | d, MTP 2 | d + DFlash2 |
+|---|---|---|---|---|---|---|
+| 1 request, 2K / 110K / 198K | 170 / 164 / | 208 / 202 / | 228 / 202 / | 229 / 223 / 226 | 283 / 286 / 271 | 363 / 263 / |
+| 2 requests total, 2K / 110K / 198K | | | | 371 / 355 / 333 | 430 / 400 / 375 | |
+| 4 requests total, 32K / 110K | 559 / 517 | 618 / 588 | 626 / 589 | 611 / 574 | 676 / 651 | 597 / 578 |
+| 4 requests total, deepest that fits | | | | 592 (133K) | 602 (163K) | |
+| Short mixed prompts, 1 / 2 / 4 requests | 165 / 290 / 482 | 192 / 326 / 535 | 196 / 329 / 561 | 212 / 340 / 543 | 256 / 394 / 600 | 326 / 404 / 556 |
+| Code, 1 request / 4 requests | 174 / 507 | 207 / 581 | 213 / 559 | 222 / 600 | 275 / 646 | 366 / 634 |
+| Prose, 1 request / 4 requests | 167 / 497 | 196 / 546 | 198 / 567 | 209 / 535 | 247 / 640 | 261 / 505 |
+| Cold prefill at 110K, 1 / 4 requests | 5,370 / 5,912 | 5,584 / 6,180 | 5,790 / 6,552 | 8,184 / 7,847 | 8,190 / 7,774 | 8,580 / 8,210 |
+| KV pool, tokens | 792,857 | 796,428 | 801,785 | 584,070 | 711,504 | 597,014 |
+| Mean tokens per step, short prompts | 1.82 | 1.80 | 1.79 | 2.24 | 2.21 | 3.03 |
+
+Stages: a is `skinny86,hostar_ce,hostll` (small-batch GEMM and all-reduce through pinned host
+memory, bit-exact against NCCL); b adds `qsa86,gdn86,hcfuse,moefast,pov`; c is b with two MTP
+drafts and `--max-num-batched-tokens 8192`; d adds `draftw8,w8dense`, the repository's full
+`general.sh` set.
+
+- The stock build of the newer vLLM is level with `605ea8b64`; the gain is the overlays.
+- Without changing weights (c) one request reaches 223 to 229 tok/s at every depth, 30% over
+  one MTP draft on the unpatched build, and four requests 574 to 611.
+- The full set (d) reaches 271 to 286 tok/s for one request and 600 to 710 for four, 60% and 25
+  to 30% over the unpatched build. `w8dense` quantizes the dense projections to int8 at load, so
+  it changes the model: at temperature 0 a translation prompt answered with one 15-token
+  translation instead of a 115-token list of alternatives. An arithmetic check stayed correct.
+  Its quality has not been measured here.
+- DFlash2 on the patched build runs code at 366 tok/s for one request (279 to 542 by prompt) and
+  263 tok/s at 110K, but is behind d for four requests on prose and uses d's int8 weights.
+- `--max-num-batched-tokens 8192` raises cold prefill from 5,800 to 8,200 tok/s (198K cold in
+  25 s) and costs KV pool: 584K against 802K tokens without weight changes.
+- `qsa86` does nothing with FP8 KV, and `hcfuse` only acts on `w8dense` weights, so neither
+  contributed to b or c.
+- `moefast` makes temperature-0 output repeatable on one server (7 of 7 prompts identical on a
+  repeat, against 4 of 7 with a alone). Outputs still differ from the stock build's from some
+  token on, as they do between two runs of the stock build's summation orders.
+- `hostar_ce` needs 256 to 512 MiB of `/dev/shm`; here it was given a memfd instead. The overlay
+  code has no network access and no bundled binaries; its one compiled part is inline CUDA built
+  with `nvcc` at startup.
+- Not run here: the repository's `gpu-unlock` kernel module (prefill only), the n-gram table in
+  pinned RAM (20 GB; the repository measures disk offload at 7 to 9% less prefill and 1 to 4%
+  less decode), and BF16 KV.
+
 ## Quality: Aider polyglot subset
 
 Aider's polyglot benchmark (`Aider-AI/aider` `5dc9490`, `Aider-AI/polyglot-benchmark`) run
