@@ -47,6 +47,31 @@ Findings:
   not confirmed.
 - Output quality under FP8 or 4-bit KV was not measured, only speed.
 
+### Inkling 2 Mini by context length
+
+llama.cpp `b714692` (SenseNova pull-request branch, which includes upstream `inkling2_loop`
+support), `lmstudio-community/Inkling-2-Mini-GGUF` Q4_K_M (17.5 GB), 4 slots, no drafter. Generation
+speed is from the cached second pass.
+
+| KV cache | Filled context | 1 request (tok/s) | 4 requests, each | 4 requests, total | Prefill (tok/s) |
+|---|---|---|---|---|---|
+| q4_0, 4 × 117K, 23.8 GB | 2K | 87 | 45 | 181 | 1,821 to 2,094 |
+| q4_0 | 30K | 78 | 39 | 155 | 1,607 |
+| q4_0 | 113K | 60 | 25 | 99 | 1,068 to 1,404 |
+| f8_e4m3, 4 × 70K, 23.4 GB | 2K | 74 | 37 | 148 | 1,797 to 2,048 |
+| f8_e4m3 | 30K | 57 | 24 | 96 | 1,613 |
+| f8_e4m3 | 66K | 43 | 16 | 63 | 1,819 to 2,350 |
+| f16, 1 slot | 27K | 81 | | | 1,723 |
+
+- llama.cpp's q4_0 KV is faster than its FP8 KV at every depth on this card, unlike the 4-bit KV
+  paths in vLLM and LightLLM.
+- Only 4 of Inkling's 24 layers attend to the whole context (8 KV caches with the three loop
+  passes), which is why generation falls off slowly with depth.
+- KV costs about 13 KB per token with q4_0, 22 KB with f8_e4m3 and 39 KB with f16. Beside 17.5 GB
+  of weights that leaves about 470K tokens with q4_0: 4 × 117K or 2 × 235K.
+- `unsloth/Inkling-2-Mini-GGUF` files downloaded before the upstream merge (block count 48) do not
+  load on this build.
+
 ## KV capacity on 24 GB
 
 | Model | Engine | KV cache | Capacity |
@@ -139,6 +164,15 @@ llama.cpp for comparison: 2 loops 197/282/397 at 2/4/8 and 832 at 16; 4 loops 11
   cannot currently be combined with FP8 KV on this card.
 - `--kv-cache-dtype turboquant_4bit_nc` has no attention backend for this model.
 - vLLM preallocates about 22.6 GB regardless of use (`--gpu-memory-utilization`).
+
+### TensorFold
+
+- Release 1.3.8 (`ashhart/TensorFold`) is a single binary with per-model kernel packages and builds
+  for sm_80, sm_86, sm_120 and sm_121. It detects the 3090 and reports 22.6 GiB available for
+  weights. NVFP4 and FP8 weights are decoded to BF16 on this card.
+- It serves Qwen3.8-27B (MLX 4-bit, NVFP4 or EXL3, with a DFlash2 drafter or the MTP head); its
+  model list has no Inkling 2 Mini or SenseNova Loop, and Dory appears only in its known issues.
+- KV options are BF16 and `--kv-cache fp8`; there is no 4-bit KV.
 
 ### SenseNova Loop 9B on LightLLM
 
