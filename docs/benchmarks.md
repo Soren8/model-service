@@ -157,33 +157,79 @@ Same method; rows are in the CSV under the setup names given.
 
 ## Two RTX 3090s: Qwen4-35B-A3B on vLLM, tensor parallel
 
-Measured on 2026-12-04 on both cards without an NVLink bridge. GPU 0 also drives the desktop
-(2.5 GB in use). vLLM PR #71659 at `605ea8b64`, `Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` (INT4
-experts, n-gram table read from disk), FP8 KV, MTP with one draft token, `--max-model-len 200000
---max-num-seqs 4`. Same method as the context sweep, except that every point uses fresh prompts,
-so the prefill figures are fully cold. CSV setups `qwen4-vllm-tp2-w4a16-fp8-mtp1` and
-`qwen4-vllm-tp2-w4a16-fp8-nomtp`; the CSV's VRAM column is GPU 1 only.
+Measured on 2026-12-04 on both cards without an NVLink bridge (PCIe 4.0 x8 each). GPU 0 also
+drives the desktop (2.5 GB in use). vLLM PR #71659 at `605ea8b64`,
+`Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` (INT4 experts, n-gram table read from disk), FP8 KV,
+`--max-model-len 200000 --max-num-seqs 4 --gpu-memory-utilization 0.875`. Same method as the
+context sweep, except that every point uses fresh prompts, so the prefill figures are fully cold.
+CSV setups `qwen4-vllm-tp2-w4a16-fp8-{nomtp,mtp1,mtp2,mtp3,dflash2}`; the CSV's VRAM column is
+GPU 1 only. Single runs: differences of a few percent between settings are within noise.
 
-| Filled context | 1 request (tok/s) | 2 requests, each / total | 4 requests, each / total | Cold prefill, 1 / 2 / 4 requests (tok/s) |
-|---|---|---|---|---|
-| 2K | 178 | 145 / 290 | 112 / 447 | 5,607 / 6,003 / 6,030 |
-| 32K | 177 | 152 / 304 | 136 / 546 | 5,414 / 5,750 / 5,900 |
-| 110K | 169 | 147 / 294 | 126 / 506 | 5,345 / 5,679 / 5,786 |
-| 198K (179K for 4 requests) | 171 | 138 / 276 | 108 / 430 | 5,221 / 5,508 / 5,649 |
+![Qwen4-35B-A3B on two RTX 3090s by speculative-decoding setting](data/qwen4-vllm-2x3090.png)
 
-- Speed barely depends on depth: one request decodes at 171 tok/s with 198K tokens of context
-  against 178 at 2K, and four requests at 179K each still total 430 tok/s. llama.cpp on one card
-  falls from 153 to 80 tok/s over the same range and holds one 200K context.
-- The KV pool is 780,357 tokens at `--gpu-memory-utilization 0.875` (964,814 without MTP), shared
-  by all requests. Each request may use 200,000 tokens, but four full ones need 800,000, so with
-  MTP four requests fit up to about 195K each. A card not shared with a desktop allows a higher
-  utilization and a larger pool. Weights are 11.9 GiB per card; peak VRAM was 22.4 GB on GPU 0 and
-  20.2 GB on GPU 1.
-- Without MTP one request decodes at 117 tok/s at 2K and 115 at 110K, so MTP adds about 50% at
-  either depth, with 77 to 85% of drafts accepted on this repetitive prompt.
-- A cold 198K prompt takes 38 s for one request and four cold 179K prompts 127 s together. Loading
-  takes 55 s. Host memory peaked at 5.9 GiB anonymous.
-- The 2K points are below vLLM's 2,112-token cache block here and are never prefix-cached.
+Generation speed in tok/s from the cached pass. Columns: no speculation / MTP with 1, 2 and 3
+draft tokens / DFlash2 drafter (`RadixArk/Qwen4-35B-A3B-Dflash2`, 7 draft tokens).
+
+| Requests | Filled context | None | MTP 1 | MTP 2 | MTP 3 | DFlash2 |
+|---|---|---|---|---|---|---|
+| 1 | 2K | 117 | 178 | 196 | 192 | 231 |
+| 1 | 32K | 117 | 177 | 181 | 176 | 229 |
+| 1 | 110K | 115 | 169 | 185 | 191 | 189 |
+| 1 | 198K | 115 | 171 | 196 | 195 | 205 |
+| 2, total | 2K | 201 | 290 | 313 | 321 | 377 |
+| 2, total | 32K | 206 | 304 | 295 | 312 | 339 |
+| 2, total | 110K | 204 | 294 | 312 | 302 | 317 |
+| 2, total | 198K | 192 | 276 | 284 | 266 | 292 |
+| 4, total | 2K | 326 | 447 | 476 | 455 | 493 |
+| 4, total | 32K | 376 | 546 | 513 | 495 | 477 |
+| 4, total | 110K | 365 | 506 | 494 | 462 | 446 |
+| 4, total | deepest that fits | 317 (179K) | 430 (179K) | 537 (179K) | 447 (160K) | 422 (133K) |
+
+| | None | MTP 1 | MTP 2 | MTP 3 | DFlash2 |
+|---|---|---|---|---|---|
+| KV pool, tokens (shared by all requests) | 946,296 | 780,357 | 729,203 | 697,435 | 581,818 |
+| Largest context for 4 concurrent requests | 200K | 195K | 182K | 174K | 145K |
+| Peak VRAM, GPU 0 / GPU 1 (GB) | 22.4 / 20.1 | 22.4 / 20.2 | 22.6 / 20.2 | 22.5 / 20.1 | 22.5 / 20.1 |
+| Mean tokens per step, short prompts / sweep | 1 | 1.81 / 1.87 | 2.19 / 2.36 | 2.33 / 2.54 | 3.00 / 3.18 |
+| Acceptance by draft position, short prompts | | 0.81 | 0.78, 0.42 | 0.77, 0.41, 0.15 | 0.69, 0.45, 0.31, 0.21, 0.15, 0.11, 0.08 |
+
+Short prompts (the eight mixed prompts of the short-prompt runs, 400 tokens, two repeats; total
+tok/s) and the same prompts split into four code and four prose prompts (one run; one request is
+the mean per stream, four requests the total):
+
+| | None | MTP 1 | MTP 2 | MTP 3 | DFlash2 |
+|---|---|---|---|---|---|
+| Mixed, 1 request | 113 / 117 | 162 / 170 | 168 / 165 | 165 / 177 | 174 / 258 |
+| Mixed, 2 requests | 200 / 206 | 283 / 285 | 301 / 307 | 293 / 277 | 265 / 304 |
+| Mixed, 4 requests | 355 / 356 | 486 / 498 | 490 / 475 | 433 / 443 | 459 / 485 |
+| Code, 1 request | 119 | 175 | | 177 | 268 |
+| Code, 4 requests | 365 | 506 | | 474 | 525 |
+| Prose, 1 request | 118 | 165 | | 165 | 185 |
+| Prose, 4 requests | 360 | 483 | | 443 | 415 |
+
+- Speed barely depends on depth: with one MTP draft one request decodes at 171 tok/s with 198K
+  tokens of context against 178 at 2K. llama.cpp on one card falls from 153 to 80 tok/s over the
+  same range and holds one 200K context.
+- MTP is worth 45 to 70% for one request and 35 to 45% for four. One and two draft tokens are
+  close: two is 2 to 15% faster for one request, level for two and four, and costs 51K tokens of
+  KV pool. Three is no faster than two for one request, slower for four, and its third token is
+  accepted 15% of the time on mixed prompts.
+- DFlash2 is the fastest setting for one request, most of all on code (268 against 175 tok/s
+  with one MTP draft; single prompts ranged from 200 to 357), and still ahead on prose. With four
+  requests it is level on code, 14% slower on prose and slower in the sweep at 32K and 110K, and
+  its pool holds four requests only up to 145K each.
+- The KV pool is shared and each request may use 200,000 tokens. Four full contexts need 800,000,
+  which only the setting without speculation holds beside the desktop on GPU 0; a card with all
+  24 GB free allows a higher utilization and a larger pool. Weights are 11.9 GiB per card.
+- Cold prefill is 5,200 to 6,200 tok/s at every depth and setting: 38 s for one cold 198K prompt,
+  127 s for four cold 179K prompts together. Loading takes 55 s. Host memory peaked at 6.6 GiB
+  anonymous.
+- A cached turn starts in 0.1 to 0.3 s with one MTP draft, 0.2 to 1.0 s with two or three and 0.3
+  to 1.6 s with DFlash2.
+- Prompts below one KV block (2,112 tokens; 2,304 with DFlash2) are never prefix-cached, so the
+  2K rows decode while other requests still prefill and understate the four-request totals.
+- The sweep prompt is repetitive log text, which is accepted more often than mixed prompts (0.87
+  against 0.81 for the first MTP token).
 - Launch: `vllm serve MODEL --trust-remote-code --language-model-only --engram-config.disk_offload
   true --dtype bfloat16 --kv-cache-dtype fp8 --tensor-parallel-size 2 --disable-custom-all-reduce
   --max-model-len 200000 --max-num-seqs 4 --gpu-memory-utilization 0.875
@@ -191,11 +237,23 @@ so the prefill figures are fully cold. CSV setups `qwen4-vllm-tp2-w4a16-fp8-mtp1
   '{"method":"mtp","num_speculative_tokens":1,"index_share_for_mtp_iteration":true}'` with
   `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0,1 VLLM_USE_FLASHINFER_SAMPLER=0
   NCCL_P2P_DISABLE=1`.
+- DFlash2 needs the two-file hidden-state patch `patches/qwen4_dflash2_taps.diff` from
+  `tonyd2wild/Qwen4-35B-A3B-RTX3090` (applies unchanged to `605ea8b64`), `--block-size 2304` and
+  `--speculative-config '{"method":"dflash","model":DRAFTER,"num_speculative_tokens":7,
+  "kv_cache_dtype":"bfloat16"}'`. The drafter is 790 MB. Its top-k step compiles a FlashInfer
+  kernel that includes `curand.h`, so `CUDA_HOME` must point at a toolkit with cuRAND headers
+  matching its `nvcc`; here that was the CUDA 13 toolkit inside the PyTorch environment.
 - Tensor parallel needs a `/dev/shm` of a few hundred MiB: vLLM's worker queues ask for 160 MiB
   and NCCL for 33 MiB per rank. In a container with the default 64 MiB it fails at startup
   (`Insufficient space in /dev/shm for shared-memory allocation`); raise `shm_size`. These runs
   instead shrank vLLM's queue chunks to 1 MiB at import time and set `NCCL_CUMEM_ENABLE=1
   NCCL_CUMEM_HOST_ENABLE=1`, which keeps NCCL out of `/dev/shm`.
+- The model card of the checkpoint reports 14 to 25% more with an NVLink bridge (151 to 172
+  tok/s for one request with one MTP draft). The figures above without a bridge already match its
+  bridged ones.
+- The context sweeps in the sections above reused each prompt's prefix from the previous, shorter
+  point, so their cold prefill figures past the first depth are overstated (here 7,512 against
+  5,345 tok/s at 110K).
 
 ## Quality: Aider polyglot subset
 
