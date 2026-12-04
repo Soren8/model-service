@@ -24,6 +24,13 @@ second pass, prefill from the first. Raw rows are in
 | Dory 4B, vLLM, FP8 KV, 2 loops (4 × 200K) | 31K | 112.1 | 316.9 | 3995 |
 | Dory 4B, vLLM, FP8 KV, 2 loops (4 × 200K) | 105K | 87.8 | 156.9 | 2351 |
 | Dory 4B, vLLM, FP8 KV, 2 loops (4 × 200K) | 174K | 72.9 | 88.6 | 1810 |
+| Dory 4B, vLLM, FP8 KV, 4 loops (4 × 200K) | 2K | 78.1 | 279.7 | 3158 |
+| Dory 4B, vLLM, FP8 KV, 4 loops (4 × 200K) | 31K | 68.5 | 190.3 | 2368 |
+| Dory 4B, vLLM, FP8 KV, 4 loops (4 × 200K) | 105K | 52.9 | 77.8 | 1382 |
+| Dory 4B, vLLM, FP8 KV, 4 loops (4 × 200K) | 174K | 43.5 | 48.4 | 1064 |
+| Dory 4B, vLLM, BF16 KV, wavefront, 4 loops (1 × 120K) | 2K | 150.7 |  | 2874 |
+| Dory 4B, vLLM, BF16 KV, wavefront, 4 loops (1 × 120K) | 31K | 104.6 |  | 1836 |
+| Dory 4B, vLLM, BF16 KV, wavefront, 4 loops (1 × 120K) | 105K | 51.7 |  | 904 |
 | Dory 4B, llama.cpp, q4_0 KV, 2 loops (4 × 200K, 14.3 GB) | 2K | 96.8 | 255.5 | 3732 |
 | Dory 4B, llama.cpp, q4_0 KV, 2 loops (4 × 200K, 14.3 GB) | 31K | 77.6 | 153.1 | 3436 |
 | Dory 4B, llama.cpp, q4_0 KV, 2 loops (4 × 200K, 14.3 GB) | 105K | 50.2 | 74.6 | 2877 |
@@ -31,6 +38,10 @@ second pass, prefill from the first. Raw rows are in
 | SenseNova Loop 9B, LightLLM, FP8 KV, MTP 4 (4 × 114K) | 2K | 111.4 | 280.4 | 2135 |
 | SenseNova Loop 9B, LightLLM, FP8 KV, MTP 4 (4 × 114K) | 31K | 91.9 | 169.6 | 1961 |
 | SenseNova Loop 9B, LightLLM, FP8 KV, MTP 4 (4 × 114K) | 105K | 62.3 | 99.2 | 1650 |
+| SenseNova Loop 9B, llama.cpp fork, q4_0 KV, MTP 2 (4 × 163K, 22.2 GB) | 2K | 104.8 | 241.7 | 2200 |
+| SenseNova Loop 9B, llama.cpp fork, q4_0 KV, MTP 2 (4 × 163K, 22.2 GB) | 31K | 81.2 | 136.7 | 2163 |
+| SenseNova Loop 9B, llama.cpp fork, q4_0 KV, MTP 2 (4 × 163K, 22.2 GB) | 105K | 51.5 | 68.7 | 2053 |
+| SenseNova Loop 9B, llama.cpp fork, q4_0 KV, MTP 2 (4 × 163K, 22.2 GB) | 158K | 41.8 | 58.2 | 3075 |
 | Inkling 2 Mini, llama.cpp, q4_0 KV (4 × 117K) | 2K | 86.9 | 181.3 | 1821 |
 | Inkling 2 Mini, llama.cpp, q4_0 KV (4 × 117K) | 30K | 78.4 | 154.7 | 1607 |
 | Inkling 2 Mini, llama.cpp, q4_0 KV (4 × 117K) | 113K | 60.4 | 98.7 | 1068 |
@@ -62,6 +73,16 @@ second pass, prefill from the first. Raw rows are in
   330K tokens in total.
 - Dory at 2 loops is the only setup that holds four 170K contexts with usable speed (73 tok/s for
   one request, 89 total for four).
+- Dory at 4 loops costs about 40% of the 2-loop speed at every depth (53 against 88 tok/s at 105K
+  for one request, 78 against 157 total for four).
+- Dory's wavefront decoding is the fastest single-request setup on a short prompt (151 tok/s at 4
+  loops) but needs the Triton backend and so BF16 KV on this card; by 105K it has fallen to 52
+  tok/s, level with plain 4-loop decoding on FP8 KV, and its cold prefill drops to 900 tok/s.
+- SenseNova Loop on the llama.cpp fork (`mission-deny-the-mission/llama.cpp-sensenova-loop` at
+  `cd78d55`, `drofn/SenseNova-Loop-9B-8GB-v3-GGUF`, q4_0 KV, MTP 2 drafts) holds four 163K contexts
+  in 22.2 GB: 42 tok/s for one request at 158K and 58 total for four. At 105K it is slower than
+  LightLLM with FP8 KV (52 against 62, and 69 against 99 total), which cannot go past 114K.
+  The official `sensenova/SenseNova-Loop-9B-GGUF` Q4_K_M file does not load on this fork.
 
 ## Filled-context results
 
