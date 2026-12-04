@@ -74,14 +74,17 @@ Engine `llamacpp` is upstream llama.cpp at the commit pinned in the
 model file drafts tokens (`--spec-type draft-mtp`). Sampling defaults follow
 the model card's thinking-mode settings.
 
-Measured on an RTX 3090, 23.3 GB with two 110,000-token slots allocated:
+Measured on an RTX 3090, 23.1 GB with the single 200,000-token slot allocated:
 
-| Filled context per request | 1 request | 2 parallel (total) |
+| Filled context | Decode | Cold prefill |
 |---|---|---|
-| 2K | 166 tok/s | 237 tok/s |
-| 105K | 109 tok/s | 136 tok/s |
+| 2K | 153 tok/s | 2,774 tok/s |
+| 105K | 100 tok/s | 3,203 tok/s |
+| 188K | 80 tok/s | 2,913 tok/s |
 
-Without MTP the same GPU holds 380,000 tokens in total (for example
+With MTP the GPU holds about 235,000 tokens in total, so two 110,000-token
+slots (`-c 220000 -np 2`) also fit: 237 tok/s in total for two short requests
+and 136 tok/s at 105K each. Without MTP the same GPU holds 380,000 tokens in total (for example
 `-c 380000 -np 4`) at 121 tok/s for a short prompt and 69 tok/s at 94K; MTP
 needs about 3 KB more per token of context. Output quality with the 4-bit KV
 cache has not been measured.

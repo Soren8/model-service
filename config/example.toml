@@ -81,9 +81,8 @@ args = [
     # to this one and stays memory-mapped on disk.
     "--model", "/models/qwen4/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
     "--alias", "qwen4-35b-a3b",
-    # 2 concurrent requests of up to 110,000 tokens each.
-    "-c", "220000",
-    "-np", "2",
+    "-c", "200000",
+    "-np", "1",
     "-ngl", "999",
     "-fa", "on",
     "--jinja",
