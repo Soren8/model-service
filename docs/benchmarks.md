@@ -289,7 +289,6 @@ drafts and `--max-num-batched-tokens 8192`; d adds `draftw8,w8dense`, the reposi
   to 30% over the unpatched build. `w8dense` quantizes the dense projections to int8 at load, so
   it changes the model: at temperature 0 a translation prompt answered with one 15-token
   translation instead of a 115-token list of alternatives. An arithmetic check stayed correct.
-  Its quality has not been measured here.
 - DFlash2 on the patched build runs code at 366 tok/s for one request (279 to 542 by prompt) and
   263 tok/s at 110K, but is behind d for four requests on prose and uses d's int8 weights.
 - `--max-num-batched-tokens 8192` raises cold prefill from 5,800 to 8,200 tok/s (198K cold in
@@ -298,13 +297,73 @@ drafts and `--max-num-batched-tokens 8192`; d adds `draftw8,w8dense`, the reposi
   contributed to b or c.
 - `moefast` makes temperature-0 output repeatable on one server (7 of 7 prompts identical on a
   repeat, against 4 of 7 with a alone). Outputs still differ from the stock build's from some
-  token on, as they do between two runs of the stock build's summation orders.
+  token on.
 - `hostar_ce` needs 256 to 512 MiB of `/dev/shm`; here it was given a memfd instead. The overlay
   code has no network access and no bundled binaries; its one compiled part is inline CUDA built
   with `nvcc` at startup.
 - Not run here: the repository's `gpu-unlock` kernel module (prefill only), the n-gram table in
   pinned RAM (20 GB; the repository measures disk offload at 7 to 9% less prefill and 1 to 4%
-  less decode), and BF16 KV.
+  less decode).
+
+#### Tuning the overlay build
+
+![Stock vLLM against the sm_86 kernel overlays](data/qwen4-vllm-2x3090-kernels.png)
+
+Two configurations hold four requests at about 200K each (full grids, CSV setups
+`qwen4-vllm-f247-final-exact` and `qwen4-vllm-f247-final-w8`), both with FP8 KV and the default
+`--max-num-batched-tokens` of 2,048:
+
+| | Stock `605ea8b64`, MTP 1 | Overlays b, MTP 1 (weights unchanged) | Overlays d, MTP 2 (int8 dense) |
+|---|---|---|---|
+| KV pool, tokens (per request for 4) | 780,357 (195K) | 801,785 (200K) | 876,106 (219K) |
+| 1 request, 2K / 32K / 110K / 198K | 178 / 177 / 169 / 171 | 221 / 207 / 191 / 197 | 300 / 273 / 257 / 268 |
+| 2 requests total, 2K / 32K / 110K / 198K | 290 / 304 / 294 / 276 | 352 / 354 / 352 / 324 | 434 / 404 / 390 / 379 |
+| 4 requests total, 2K / 32K / 110K / deepest | 447 / 546 / 506 / 430 (179K) | 510 / 630 / 592 / 552 (185K) | 594 / 628 / 616 / 559 (198K) |
+| Short mixed prompts, 1 / 2 / 4 requests | 166 / 284 / 492 | 196 / 328 / 548 | 255 / 404 / 623 |
+| Code, 1 request / 4 requests | 175 / 506 | 212 / 625 | 274 / 749 |
+| Prose, 1 request / 4 requests | 165 / 483 | 198 / 597 | 247 / 658 |
+| Cold 198K prompt, 1 request | 38 s | 35 s | 35 s |
+| Peak VRAM, GPU 0 / GPU 1 (GB) | 22.4 / 20.2 | 22.4 / 20.3 | 22.5 / 20.4 |
+
+Variations, each against overlays b plus `draftw8` with two MTP drafts ("config A": an int8 copy
+of the draft head only; the target weights are unchanged) unless stated:
+
+| Change | KV pool | 1 request, 2K / 110K / 198K | 4 requests total, 32K / 110K | Other |
+|---|---|---|---|---|
+| Config A, MTP 1 | 769,642 | 222 / 214 / 209 | 636 / 606 | code / prose 219 / 205 |
+| Config A, MTP 2 | 722,123 | 247 / 236 / 231 | 593 / 585 | code / prose 230 / 222 |
+| Config A, MTP 3 | 702,564 | 264 / 224 / 234 | 586 / 558 | code / prose 231 / 201; third token accepted 16% |
+| `--max-num-batched-tokens 4096` | 667,256 | / 225 / | / 618 | cold prefill at 110K 7,231 tok/s (5,995 at 2,048) |
+| `--max-num-batched-tokens 8192` | 559,292 | / 224 / | / 605 | cold prefill at 110K 8,191 tok/s |
+| BF16 KV | 422,439 | 268 / 249 / 240 | does not fit; 2 requests 412 / 413 / 382 at 32K / 110K / 195K | code / prose 259 / 236 |
+| Overlays d, BF16 KV | 513,170 | 306 / 280 / 295 | 779 / 729 | code / prose 300 / 268 |
+| `VLLM_USE_RUST_FRONTEND=1` | 722,123 | | 604 / 605 | short mixed 224 / 357 / 574, level with the Python frontend |
+
+- For four agents at 200K: overlays b with one MTP draft if the weights must stay as they are
+  (four requests fit at exactly 200K each, with no margin), overlays d with two drafts otherwise.
+  For one or two agents BF16 KV is faster: 240 to 270 tok/s with unchanged weights and 280 to 305
+  with d, in pools that hold two 200K contexts.
+- More MTP drafts help one request and hurt four: with three drafts short prompts run at 240
+  tok/s for one request but 500 total for four, against 203 and 562 with one.
+- `--max-num-batched-tokens` trades KV pool for cold prefill and does not change decode: 8,192
+  gives 37% more prefill for 23% less pool.
+- BF16 KV is 8 to 14% faster than FP8 for one request and 13 to 20% for four, and keeps 59% of
+  the FP8 pool rather than half (the linear-attention state does not shrink with the KV type).
+- `draftw8` costs 0.26 GiB (32K tokens of pool); `w8dense` frees about 1 GiB.
+- The draft count changes the target's exact output at temperature 0 (the verify batch has a
+  different shape): b and config A agree on the top token for 99.87% of 10,649 scored tokens.
+- Quality of `w8dense` against the same build without it, on 10,649 tokens (six benchmark texts
+  plus code and documentation): mean NLL 1.2824 against 1.2815, top-token agreement 93.6%, mean
+  absolute log-probability difference 0.130. The stock build's own prompt log-probabilities are
+  not repeatable (94.7% top-token agreement between two passes on one server, difference 0.105),
+  so against stock every configuration scores 93.9 to 94.7%. `w8dense` therefore moves about 6%
+  of top tokens, near-ties since NLL is unchanged; the repository's 98.2% against a 98.6% noise
+  floor did not reproduce. No task benchmark has been run on it.
+- `reasoning_effort` accepts `none` but rejects `off` with HTTP 400 on this build.
+- Launch for both: the stock command above from the overlay environment, with
+  `--speculative-config` set to one or two MTP drafts, the overlays' own environment variables
+  (`QWEN4_W8=gdn,qsa,hc,shared,mtpfc` for `w8dense`), `CUDA_HOME` pointing at a CUDA 13 toolkit
+  for the all-reduce extension, and `NCCL_CUMEM_ENABLE=1 NCCL_CUMEM_HOST_ENABLE=1`.
 
 ## Quality: Aider polyglot subset
 
