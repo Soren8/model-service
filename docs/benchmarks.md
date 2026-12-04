@@ -1,6 +1,7 @@
 # Benchmarks and engine notes
 
-Measurements taken on one RTX 3090 (24 GB, 936 GB/s, compute capability 8.6) on 2026-12-03.
+Measurements taken on one RTX 3090 (24 GB, 936 GB/s, compute capability 8.6) on 2026-12-03,
+except the [two-card section](#two-rtx-3090s-qwen4-35b-a3b-on-vllm-tensor-parallel).
 Unless a row says otherwise: 4-bit weights, temperature 0, 400 generated tokens, and a prompt of
 about 40 tokens. "Total" is the sum over parallel requests.
 
@@ -153,6 +154,48 @@ Same method; rows are in the CSV under the setup names given.
   (`qwen27-sglang-awq`); longer prompts are rejected. vLLM (`55076950`, `--kv-cache-dtype fp8`)
   fails at startup at both 60K and 32K `--max-model-len`: after 17.4 GiB of weights it tries to
   allocate a 12.25 GiB cache in `_init_minimal_kv_cache_for_profiling`.
+
+## Two RTX 3090s: Qwen4-35B-A3B on vLLM, tensor parallel
+
+Measured on 2026-12-04 on both cards without an NVLink bridge. GPU 0 also drives the desktop
+(2.5 GB in use). vLLM PR #71659 at `605ea8b64`, `Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` (INT4
+experts, n-gram table read from disk), FP8 KV, MTP with one draft token, `--max-model-len 200000
+--max-num-seqs 4`. Same method as the context sweep, except that every point uses fresh prompts,
+so the prefill figures are fully cold. CSV setups `qwen4-vllm-tp2-w4a16-fp8-mtp1` and
+`qwen4-vllm-tp2-w4a16-fp8-nomtp`; the CSV's VRAM column is GPU 1 only.
+
+| Filled context | 1 request (tok/s) | 2 requests, each / total | 4 requests, each / total | Cold prefill, 1 / 2 / 4 requests (tok/s) |
+|---|---|---|---|---|
+| 2K | 178 | 145 / 290 | 112 / 447 | 5,607 / 6,003 / 6,030 |
+| 32K | 177 | 152 / 304 | 136 / 546 | 5,414 / 5,750 / 5,900 |
+| 110K | 169 | 147 / 294 | 126 / 506 | 5,345 / 5,679 / 5,786 |
+| 198K (179K for 4 requests) | 171 | 138 / 276 | 108 / 430 | 5,221 / 5,508 / 5,649 |
+
+- Speed barely depends on depth: one request decodes at 171 tok/s with 198K tokens of context
+  against 178 at 2K, and four requests at 179K each still total 430 tok/s. llama.cpp on one card
+  falls from 153 to 80 tok/s over the same range and holds one 200K context.
+- The KV pool is 780,357 tokens at `--gpu-memory-utilization 0.875` (964,814 without MTP), shared
+  by all requests. Each request may use 200,000 tokens, but four full ones need 800,000, so with
+  MTP four requests fit up to about 195K each. A card not shared with a desktop allows a higher
+  utilization and a larger pool. Weights are 11.9 GiB per card; peak VRAM was 22.4 GB on GPU 0 and
+  20.2 GB on GPU 1.
+- Without MTP one request decodes at 117 tok/s at 2K and 115 at 110K, so MTP adds about 50% at
+  either depth, with 77 to 85% of drafts accepted on this repetitive prompt.
+- A cold 198K prompt takes 38 s for one request and four cold 179K prompts 127 s together. Loading
+  takes 55 s. Host memory peaked at 5.9 GiB anonymous.
+- The 2K points are below vLLM's 2,112-token cache block here and are never prefix-cached.
+- Launch: `vllm serve MODEL --trust-remote-code --language-model-only --engram-config.disk_offload
+  true --dtype bfloat16 --kv-cache-dtype fp8 --tensor-parallel-size 2 --disable-custom-all-reduce
+  --max-model-len 200000 --max-num-seqs 4 --gpu-memory-utilization 0.875
+  --safetensors-load-strategy lazy --reasoning-parser qwen4 --speculative-config
+  '{"method":"mtp","num_speculative_tokens":1,"index_share_for_mtp_iteration":true}'` with
+  `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0,1 VLLM_USE_FLASHINFER_SAMPLER=0
+  NCCL_P2P_DISABLE=1`.
+- Tensor parallel needs a `/dev/shm` of a few hundred MiB: vLLM's worker queues ask for 160 MiB
+  and NCCL for 33 MiB per rank. In a container with the default 64 MiB it fails at startup
+  (`Insufficient space in /dev/shm for shared-memory allocation`); raise `shm_size`. These runs
+  instead shrank vLLM's queue chunks to 1 MiB at import time and set `NCCL_CUMEM_ENABLE=1
+  NCCL_CUMEM_HOST_ENABLE=1`, which keeps NCCL out of `/dev/shm`.
 
 ## Quality: Aider polyglot subset
 
