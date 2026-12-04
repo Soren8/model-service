@@ -10,6 +10,59 @@ generation at 100K tokens of context is bound by memory bandwidth, and parallel 
 share that work. Short-prompt figures do not predict agent workloads. Always run the filled test
 (see [Method](#method)).
 
+## Context sweep
+
+Every setup measured the same way (see [Method](#method)): generation speed from the cached
+second pass, prefill from the first. Raw rows are in
+[data/context-sweep-rtx3090.csv](data/context-sweep-rtx3090.csv).
+
+![Speed by filled context length](data/context-sweep-rtx3090.png)
+
+| Setup | Filled context | 1 request (tok/s) | 4 requests, total (tok/s) | Cold prefill, 1 request (tok/s) |
+|---|---|---|---|---|
+| Dory 4B, vLLM, FP8 KV, 2 loops (4 × 200K) | 2K | 127.2 | 457.7 | 4873 |
+| Dory 4B, vLLM, FP8 KV, 2 loops (4 × 200K) | 31K | 112.1 | 316.9 | 3995 |
+| Dory 4B, vLLM, FP8 KV, 2 loops (4 × 200K) | 105K | 87.8 | 156.9 | 2351 |
+| Dory 4B, vLLM, FP8 KV, 2 loops (4 × 200K) | 174K | 72.9 | 88.6 | 1810 |
+| Dory 4B, llama.cpp, q4_0 KV, 2 loops (4 × 200K, 14.3 GB) | 2K | 96.8 | 255.5 | 3732 |
+| Dory 4B, llama.cpp, q4_0 KV, 2 loops (4 × 200K, 14.3 GB) | 31K | 77.6 | 153.1 | 3436 |
+| Dory 4B, llama.cpp, q4_0 KV, 2 loops (4 × 200K, 14.3 GB) | 105K | 50.2 | 74.6 | 2877 |
+| Dory 4B, llama.cpp, q4_0 KV, 2 loops (4 × 200K, 14.3 GB) | 174K | 38.2 | 49.7 | 3271 |
+| SenseNova Loop 9B, LightLLM, FP8 KV, MTP 4 (4 × 114K) | 2K | 111.4 | 280.4 | 2135 |
+| SenseNova Loop 9B, LightLLM, FP8 KV, MTP 4 (4 × 114K) | 31K | 91.9 | 169.6 | 1961 |
+| SenseNova Loop 9B, LightLLM, FP8 KV, MTP 4 (4 × 114K) | 105K | 62.3 | 99.2 | 1650 |
+| Inkling 2 Mini, llama.cpp, q4_0 KV (4 × 117K) | 2K | 86.9 | 181.3 | 1821 |
+| Inkling 2 Mini, llama.cpp, q4_0 KV (4 × 117K) | 30K | 78.4 | 154.7 | 1607 |
+| Inkling 2 Mini, llama.cpp, q4_0 KV (4 × 117K) | 113K | 60.4 | 98.7 | 1068 |
+| Inkling 2 Mini, llama.cpp, q4_0 KV, DSpark 3 drafts (4 × 40K, 21.7 GB) | 2K | 133.2 | 170.6 | 1848 |
+| Inkling 2 Mini, llama.cpp, q4_0 KV, DSpark 3 drafts (4 × 40K, 21.7 GB) | 30K | 95.0 | 122.3 | 1629 |
+| Qwen3.8-27B, llama.cpp, q4_0 KV (4 × 82K, 23.7 GB) | 2K | 43.3 | 134.0 | 1201 |
+| Qwen3.8-27B, llama.cpp, q4_0 KV (4 × 82K, 23.7 GB) | 31K | 36.2 | 86.9 | 1262 |
+| Qwen3.8-27B, llama.cpp, q4_0 KV (4 × 82K, 23.7 GB) | 73K | 29.3 | 55.7 | 1564 |
+| Qwen3.8-27B, TensorFold, FP8 KV, DFlash2 (1 × 131K, 21.9 GB) | 2K | 123.0 |  | 1180 |
+| Qwen3.8-27B, TensorFold, FP8 KV, DFlash2 (1 × 131K, 21.9 GB) | 31K | 87.3 |  | 1040 |
+| Qwen3.8-27B, TensorFold, FP8 KV, DFlash2 (1 × 131K, 21.9 GB) | 73K | 77.0 |  | 1235 |
+| Qwen3.8-27B, TensorFold, FP8 KV, DFlash2 (1 × 131K, 21.9 GB) | 105K | 59.0 |  | 1719 |
+| Qwen3.8-27B, TensorFold, FP8 KV, no drafter (4 × 36K) | 2K | 49.1 | 98.6 | 1192 |
+| Qwen3.8-27B, TensorFold, FP8 KV, no drafter (4 × 36K) | 31K | 35.7 | 59.4 | 1055 |
+| Qwen3.8-27B, TensorFold, FP8 KV, no drafter (2 × 76K) | 2K |  | 74.2 (2 requests) |  |
+| Qwen3.8-27B, TensorFold, FP8 KV, no drafter (2 × 76K) | 31K |  | 46.6 (2 requests) |  |
+| Qwen3.8-27B, TensorFold, FP8 KV, no drafter (2 × 76K) | 71K |  | 31.5 (2 requests) |  |
+
+- Qwen3.8-27B on TensorFold with its DFlash2 drafter is 2 to 3 times faster than on llama.cpp for
+  one request (123 against 43 tok/s short, 77 against 29 at 73K), but the weights, drafter and FP8
+  KV leave room for a single 131K context on 24 GB. With `--parallel` 2 or 4 at these context sizes
+  TensorFold drops the drafter for lack of memory and is then slower than llama.cpp. Its prompt
+  cache keeps host snapshots, so a repeated prompt still re-reads the last few thousand tokens.
+- Inkling 2 Mini's DSpark drafter (llama.cpp `--spec-type draft-dspark --spec-draft-n-max 3`,
+  drafter from `unsloth/Inkling-2-Mini-GGUF`) lifts one request by 50% short and 22% at 30K, with
+  42 to 48% of drafts accepted, but lowers the four-request total and needs about 3 GB plus its
+  own cache.
+- Qwen3.8-27B Q4_K_M on llama.cpp: weights about 16.5 GB, q4_0 KV about 23 KB per token, so about
+  330K tokens in total.
+- Dory at 2 loops is the only setup that holds four 170K contexts with usable speed (73 tok/s for
+  one request, 89 total for four).
+
 ## Filled-context results
 
 Real prompts of about 105K tokens per request (30K where stated).
