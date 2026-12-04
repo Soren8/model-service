@@ -248,3 +248,11 @@ qwen4-vllm-w4a16-fp8-off2-graphs,fill,1,1915,200,0.60,3198,65.2,65.2,23328
 qwen4-vllm-w4a16-fp8-off2-graphs,cached,1,1915,200,0.53,3618,65.4,65.4,23328
 qwen4-vllm-w4a16-fp8-off2-graphs,fill,1,5910,200,1.81,3267,65.2,65.2,23328
 qwen4-vllm-w4a16-fp8-off2-graphs,cached,1,5910,200,0.49,11955,65.2,65.2,23328
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k,fill,1,1915,200,0.71,2711,161.7,161.7,23410
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k,cached,1,1915,200,0.07,28606,165.8,165.8,23410
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k,fill,1,104802,200,32.98,3177,107.1,107.1,23410
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k,cached,1,104802,200,0.10,1036437,108.5,108.5,23410
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k,fill,2,1915,200,1.26,3033,106.1,212.2,23410
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k,cached,2,1915,200,0.15,25940,118.3,236.7,23410
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k,fill,2,104802,200,33.24,6305,62.6,125.1,23410
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k,cached,2,104802,200,0.51,409816,67.7,135.5,23410

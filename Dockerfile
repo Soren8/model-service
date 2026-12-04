@@ -30,6 +30,34 @@ RUN cmake -S /src -B /src/build \
     && cmake --install /src/build --prefix /opt/engine \
     && install -D -m 755 /src/build/bin/llama-server /opt/engine/bin/llama-server
 
+# Upstream llama.cpp at a pinned commit that has Qwen4 support.
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04@sha256:520292dbb4f755fd360766059e62956e9379485d9e073bbd2f6e3c20c270ed66 AS llamacpp
+ARG LLAMA_CPP_REPO=https://github.com/ggml-org/llama.cpp.git
+ARG LLAMA_CPP_REVISION=59b716523f1ba73be12a9f0f51eb4c072b7fa523
+ARG CUDA_ARCHITECTURES=86
+ARG BUILD_JOBS=2
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates cmake git build-essential \
+    && rm -rf /var/lib/apt/lists/*
+RUN git init /src \
+    && git -C /src remote add origin "${LLAMA_CPP_REPO}" \
+    && git -C /src fetch --depth 1 origin "${LLAMA_CPP_REVISION}" \
+    && git -C /src checkout --detach FETCH_HEAD
+RUN cmake -S /src -B /src/build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DGGML_CUDA=ON \
+    -DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCHITECTURES}" \
+    -DLLAMA_BUILD_TESTS=OFF \
+    -DLLAMA_BUILD_EXAMPLES=OFF \
+    -DLLAMA_BUILD_WEBUI=OFF \
+    -DLLAMA_OPENSSL=OFF \
+    -DLLAMA_TOOLS_INSTALL=OFF \
+    -DLLAMA_TESTS_INSTALL=OFF \
+    && cmake --build /src/build --config Release --target llama-server -j"${BUILD_JOBS}" \
+    && cmake --install /src/build --prefix /opt/engine \
+    && install -D -m 755 /src/build/bin/llama-server /opt/engine/bin/llama-server
+
 # SenseNova Loop support lives in an unmerged LightLLM pull request (ModelTC/LightLLM#1757).
 # This builds its branch at a pinned commit with the 4-bit KV cache patch.
 FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867 AS lightllm-sensenova-loop
@@ -84,6 +112,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates libgomp1 libstdc++6 gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=llamacpp-sensenova-loop /opt/engine/ /opt/engines/llamacpp-sensenova-loop/
+COPY --from=llamacpp /opt/engine/ /opt/engines/llamacpp/
 COPY --from=lightllm-sensenova-loop /opt/engines/lightllm-sensenova-loop/ /opt/engines/lightllm-sensenova-loop/
 COPY --from=service /build/target/release/model-service /usr/local/bin/model-service
 EXPOSE 8080

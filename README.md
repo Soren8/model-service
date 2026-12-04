@@ -48,7 +48,7 @@ docker compose up -d --build
 curl http://127.0.0.1:8090/v1/models
 ```
 
-The NVIDIA Container Toolkit is required. The llama.cpp engine is built for
+The NVIDIA Container Toolkit is required. The llama.cpp engines are built for
 CUDA architecture 86 (RTX 30 series); override the `CUDA_ARCHITECTURES` build
 argument for other GPUs.
 
@@ -58,6 +58,33 @@ argument for other GPUs.
 AWQ or NVFP4 4-bit for safetensors, and a 4-bit KV cache where the engine has
 one. It is the sweet spot between speed, VRAM and quality, so add a model at
 4 bits first and use a larger quant only when there is a measured reason to.
+
+### Qwen4 35B-A3B (`qwen4-35b-a3b`)
+
+Runs the `UD-IQ4_XS` files from `unsloth/Qwen4-35B-A3B-GGUF`: download the
+`UD-IQ4_XS/` directory to `$MODEL_DIR/qwen4/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/`.
+It is a two-file split, a 20.5 GB model and an 11.5 GB n-gram embedding table.
+llama.cpp keeps the table memory-mapped from disk, so it uses neither VRAM nor
+process memory; keep it on an SSD and do not add `--mlock`. The standard
+Q4_K_M model file is 23.7 GB and leaves no room for context on a 24 GB GPU,
+which is why this entry uses IQ4_XS. Text only.
+
+Engine `llamacpp` is upstream llama.cpp at the commit pinned in the
+`Dockerfile`. The KV cache is 4-bit (`q4_0`) and the MTP head embedded in the
+model file drafts tokens (`--spec-type draft-mtp`). Sampling defaults follow
+the model card's thinking-mode settings.
+
+Measured on an RTX 3090, 23.3 GB with two 110,000-token slots allocated:
+
+| Filled context per request | 1 request | 2 parallel (total) |
+|---|---|---|
+| 2K | 166 tok/s | 237 tok/s |
+| 105K | 109 tok/s | 136 tok/s |
+
+Without MTP the same GPU holds 380,000 tokens in total (for example
+`-c 380000 -np 4`) at 121 tok/s for a short prompt and 69 tok/s at 94K; MTP
+needs about 3 KB more per token of context. Output quality with the 4-bit KV
+cache has not been measured.
 
 ### SenseNova Loop 9B (`sensenova-loop-9b`)
 

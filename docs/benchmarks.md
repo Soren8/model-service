@@ -100,6 +100,7 @@ Same method; rows are in the CSV under the setup names given.
 | Same, 1 × 380K (`qwen4-35b-a3b-llamacpp-q4-1x380k`) | 190K / 380K | 46 / 29 | | 3,208 / 4,797 |
 | Same with `--spec-type draft-mtp`, 4 × 50K (`qwen4-35b-a3b-llamacpp-q4-mtp-4x50k`) | 2K / 31K / 47K | 159 / 138 / 128 | 363 / 256 / 218 | |
 | Same with `--spec-type draft-mtp`, 1 × 120K (`qwen4-35b-a3b-llamacpp-q4-mtp-1x120k`) | 2K / 31K / 105K | 153 / 135 / 111 | | |
+| Same with `--spec-type draft-mtp`, 2 × 110K, 23.3 GB (`qwen4-35b-a3b-llamacpp-q4-mtp-2x110k`; second column is 2 requests) | 2K / 105K | 166 / 109 | 237 / 136 | |
 
 - On TensorFold the DFlash2 drafter gives Qwen3.8-27B about 3 times the plain speed at every depth.
   One stream with the drafter needs 5.78 GiB at a 160K window and 7.02 GiB at 200K against 5.9 GiB
