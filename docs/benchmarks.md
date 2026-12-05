@@ -413,7 +413,7 @@ Generation with the prompt already cached, total tok/s:
 |---|---|---|---|
 | 1 × 2K / 31K / 105K / 187K | 283 / 272 / 286 / 271 | 188 / 203 / 183 / 183 | 178 / 170 / 167 / 160 |
 | 2 × 2K / 31K / 105K / 187K | 430 / 415 / 400 / 375 | 280 / 267 / 266 / 241 | 263 / 270 / 239 / 239 |
-| 4 × 2K / 31K / 105K | 711 / 676 / 651 | 388 / 431 / 401 | 365 / 387 / 387 |
+| 4 × 2K / 31K / 105K | 711 / 676 / 651 | 388 / 431 / 401 | 305 / 340 / 322 |
 | 4 × 163K | 602 | 350 | does not fit |
 | Prompt reading, tok/s | about 8,000 | 3,500 to 4,100 | 3,100 to 3,700 |
 | FP8 pool, tokens | 994,690 | 674,336 | 515,044 |
@@ -425,8 +425,9 @@ Generation with the prompt already cached, total tok/s:
   the desktop. The other sections of this document were measured with about 2.4 GB in use
   there, which costs every build 75K to 170K tokens of pool: re-measured, stock without
   speculation holds 1,114,814 tokens, stock MTP 1 914,285, overlays b MTP 1 925,000.
-- Four requests at 65K each measured 316 tok/s at 3 passes in one run and 363 at 62K in
-  another; single 200-token measurements spread that far.
+- The 3-pass four-request row is from one server session (65K each: 312, 308 and 317 on three
+  repeats). Two earlier sessions measured 365 to 387 at 2K to 105K and 316 at 65K, so a
+  four-request total is repeatable within a session and moves about 15% between sessions.
 - Per generated token, one request: 3.6 ms without looping, 5.3 ms at 2 passes, 5.9 ms at 3.
   Each extra pass adds the same 16 layer steps, but the first costs 1.7 ms and the second
   0.6 ms. Draft acceptance is unchanged (2.25 to 2.4 tokens per step in all three), and CUDA
