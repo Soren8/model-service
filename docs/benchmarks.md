@@ -436,6 +436,11 @@ Generation with the prompt already cached, total tok/s:
   that patch that loop (`hcfuse`, `pov`) may not apply to any of the 40 layers, and its entry
   and mixer modules run as plain PyTorch on the 8,192-wide stream with float32 normalisation.
   If the fixed part is recoverable, 2 passes would run near 230 tok/s for one request.
+- Not tried: a 4-bit KV cache under the looped model. Context is what 3 passes costs (515K of
+  FP8 pool, four requests to about 105K each); at half the bytes per token four requests would
+  approach 200K each. Also open is whether repeated passes make the model more tolerant of
+  low-bit quantisation of the KV cache or the weights; the adapter was trained on BF16 weights
+  and everything here ran it on INT4 experts.
 - Token likelihoods against the non-looped build at 3 passes (`nllx.py`, 10,649 tokens of plain
   text): top-1 agreement 94.8%, mean NLL 1.286 against 1.283.
 
