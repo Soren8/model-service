@@ -358,27 +358,69 @@ of the draft head only; the target weights are unchanged) unless stated:
   not repeatable (94.7% top-token agreement between two passes on one server, difference 0.105),
   so against stock every configuration scores 93.9 to 94.7%. `w8dense` therefore moves about 6%
   of top tokens, near-ties since NLL is unchanged; the repository's 98.2% against a 98.6% noise
-  floor did not reproduce. No task benchmark has been run on it.
+  floor did not reproduce. The full Aider polyglot run [below](#quality-aider-polyglot) used it.
 - `reasoning_effort` accepts `none` but rejects `off` with HTTP 400 on this build.
 - Launch for both: the stock command above from the overlay environment, with
   `--speculative-config` set to one or two MTP drafts, the overlays' own environment variables
   (`QWEN4_W8=gdn,qsa,hc,shared,mtpfc` for `w8dense`), `CUDA_HOME` pointing at a CUDA 13 toolkit
   for the all-reduce extension, and `NCCL_CUMEM_ENABLE=1 NCCL_CUMEM_HOST_ENABLE=1`.
 
-## Quality: Aider polyglot subset
+#### DFlash2 on the overlay build, target weights unchanged
+
+Overlays b plus `draftw8`, DFlash2 with 7 draft tokens, `--max-num-batched-tokens 8192`, against
+two MTP drafts on the same overlays. Decode tok/s on the cached pass (`qwen4-vllm-f247-ov-b-dflash2*`
+in the CSV); code is `cbench2.py`, mean of four prompts for one request and wall-clock total for
+four.
+
+| | KV pool (tokens) | 1 request, 2K / 110K / 198K | 2 requests, 110K (total) | 4 requests, 32K (total) | Code, 1 / 4 requests |
+|---|---|---|---|---|---|
+| MTP 2, FP8 KV | 722,123 | 249 / 243 / 226 | | 593 | |
+| DFlash2, FP8 KV | 447,761 | 397 / 229 / 232 | 345 | 554 | 301 / 587 |
+| DFlash2, FP8 KV, int8 drafter body | 468,656 | 308 / 260 / 263 | 390 | 569 | 306 / 543 |
+| DFlash2, BF16 KV | 283,928 | 288 / 241 / 320 | 381 | 532 | 346 / 608 |
+| DFlash2, BF16 KV, int8 drafter body | 298,214 | 314 / 305 / 226 | 416 | 606 | 323 / 618 |
+
+- DFlash2 is 0 to 30% faster than two MTP drafts for one request and no faster for four. One
+  code prompt ranged from 224 to 497 tok/s across runs, so differences under about 15% between
+  these rows are noise.
+- The drafter costs 250K to 275K tokens of FP8 pool. Four requests at 110K each do not stay
+  cached in it: the cached pass re-read prompts (15 to 55 s to first token).
+- The int8 drafter body (`QWEN4_DRAFT_BODY_W8=1` with `QWEN4_W8=draftonly`, which loads the int8
+  code without matching any target layer) returns 14K to 21K tokens of pool.
+- Acceptance is 2.9 to 3.2 tokens of 7 per step, as on the stock build.
+
+## Quality: Aider polyglot
 
 Aider's polyglot benchmark (`Aider-AI/aider` `5dc9490`, `Aider-AI/polyglot-benchmark`) run
-without Docker: `whole` edit format, two attempts per problem, 4 threads, a fixed 50-problem
-subset of the 225 (the unseeded shuffle in `benchmark.py` is seeded with 0), sampling left to the
-server. The subset is 13 Go, 11 Rust, 11 JavaScript, 9 Java, 3 Python, 3 C++.
+without Docker: `whole` edit format, two attempts per problem, sampling left to the server
+(temperature 1.0, top-p 0.95, top-k 20), thinking on.
+
+### Full benchmark (225 exercises)
+
+| Setup | Pass, first attempt | Pass within two attempts | Well-formed | By language (within two) |
+|---|---|---|---|---|
+| Qwen4-35B-A3B W4A16, vLLM `f247de72b` on two RTX 3090s, overlays d (int8 dense), MTP 2, FP8 KV, 200K limit, 4 threads | 49/225 (21.8%) | 145/225 (64.4%) | 95.1% | C++ 19/26, Go 22/39, Java 25/47, JavaScript 37/49, Python 27/34, Rust 15/30 |
+
+- 13 malformed responses in 11 exercises, no test timeouts, no exhausted context windows; 2.32M
+  prompt and 4.08M completion tokens; mean 154 s per exercise.
+- The run stopped after 71 exercises when the sandbox's memory guard killed the server, and was
+  finished with `benchmark.py --cont`, which skips finished exercises and restarts the others
+  from the original files.
+- One run at temperature 1.0: the pass rate is good to about ±6 points.
+
+### 50-problem subset
+
+A fixed 50 of the 225 (the unseeded shuffle in `benchmark.py` is seeded with 0), 4 threads: 13
+Go, 11 Rust, 11 JavaScript, 9 Java, 3 Python, 3 C++. Not comparable with published scores.
 
 | Setup | Pass, first attempt | Pass within two attempts | By language (within two) |
 |---|---|---|---|
-| Qwen4-35B-A3B UD-IQ4_XS, llama.cpp `59b7165`, q4_0 KV, MTP, thinking on, temp 1.0 / top-p 0.95 / top-k 20 | 5/50 (10%) | 25/50 (50%) | Go 7/13, Rust 4/11, JavaScript 8/11, Java 3/9, Python 1/3, C++ 2/3 |
+| Qwen4-35B-A3B UD-IQ4_XS, llama.cpp `59b7165`, q4_0 KV, MTP | 5/50 (10%) | 25/50 (50%) | Go 7/13, Rust 4/11, JavaScript 8/11, Java 3/9, Python 1/3, C++ 2/3 |
+| Qwen4-35B-A3B W4A16, vLLM overlays d, MTP 2, FP8 KV | 10/50 (20%) | 32/50 (64%) | Go 6/13, Rust 6/11, JavaScript 10/11, Java 5/9, Python 2/3, C++ 3/3 |
 
-No malformed responses or test timeouts; one problem exhausted the 50K context window given to
-Aider; mean 366 s per problem. A single run at temperature 1.0 on 50 problems: differences of a
-few problems between setups are within noise.
+The llama.cpp run had no malformed responses or test timeouts; one problem exhausted the 50K
+context window given to Aider; mean 366 s per problem. Single runs at temperature 1.0 on 50
+problems: differences of a few problems are within noise.
 
 ## Filled-context results
 
