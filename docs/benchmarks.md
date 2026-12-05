@@ -400,13 +400,32 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
 | Setup | Pass, first attempt | Pass within two attempts | Well-formed | By language (within two) |
 |---|---|---|---|---|
 | Qwen4-35B-A3B W4A16, vLLM `f247de72b` on two RTX 3090s, overlays d (int8 dense), MTP 2, FP8 KV, 200K limit, 4 threads | 49/225 (21.8%) | 145/225 (64.4%) | 95.1% | C++ 19/26, Go 22/39, Java 25/47, JavaScript 37/49, Python 27/34, Rust 15/30 |
+| Qwen3.8-27B MLX 4-bit, TensorFold 1.3.8, one instance per RTX 3090, DFlash2 drafter, FP8 KV, 80K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread per instance | 55/225 (24.4%) | 148/225 (65.8%) | 99.6% | C++ 13/26, Go 30/39, Java 23/47, JavaScript 38/49, Python 25/34, Rust 19/30 |
 
-- 13 malformed responses in 11 exercises, no test timeouts, no exhausted context windows; 2.32M
-  prompt and 4.08M completion tokens; mean 154 s per exercise.
-- The run stopped after 71 exercises when the sandbox's memory guard killed the server, and was
-  finished with `benchmark.py --cont`, which skips finished exercises and restarts the others
-  from the original files.
-- One run at temperature 1.0: the pass rate is good to about ±6 points.
+![Qwen4-35B-A3B by language](data/qwen4-aider-polyglot.png)
+
+![Qwen3.8-27B by language](data/qwen38-27b-aider-polyglot.png)
+
+- Qwen4: 13 malformed responses in 11 exercises, no test timeouts, no exhausted context windows;
+  2.32M prompt and 4.08M completion tokens; mean 154 s per exercise. The run stopped after 71
+  exercises when the sandbox's memory guard killed the server, and was finished with
+  `benchmark.py --cont`, which skips finished exercises and restarts the others from the
+  original files.
+- Qwen3.8-27B: 2 malformed responses in 1 exercise, 2 test timeouts, 4 replies cut at the
+  32,768-token limit; 1.90M prompt and 1.39M completion tokens; mean 57 s per exercise. Aider
+  takes one endpoint, so two `benchmark.py` processes shared the run directory with disjoint
+  `--languages`. One process was killed after 170 exercises and the rest finished with `--cont`.
+- TensorFold's defaults do not complete this benchmark on Qwen3.8-27B. Replies are capped at
+  4,096 tokens and reasoning effort is unset, which builds the same prompt as `xhigh`: 388
+  replies hit the cap while still reasoning and the run scored 29/225. With the cap at 32,768
+  and effort still unset, nearly every reply ran to the cap. `low` and `medium` finish.
+- At a 100K window the card that drives the desktop was 0.02 GiB short and TensorFold dropped
+  the drafter on it without failing; 80K keeps the drafter on both.
+- A generated solution can allocate without bound in its tests (Rust `forth`, 5.2 GiB), which
+  trips the sandbox's memory guard and kills the benchmark. The second half of the Qwen3.8 run
+  killed any test process above 3 GiB, which fails that test.
+- One run each at temperature 1.0: a pass rate is good to about ±6 points, so the two models
+  are level.
 
 ### 50-problem subset
 
