@@ -389,6 +389,55 @@ four.
   code without matching any target layer) returns 14K to 21K tokens of pool.
 - Acceptance is 2.9 to 3.2 tokens of 7 per step, as on the stock build.
 
+#### Looped Qwen4-35B-A3B (recurrent-depth adapter)
+
+`sliderforthewin/Looped-Qwen4-35B-A3B` (`ckpt_best_alesha_v3`, 22.8 MB of active weights, every
+LoRA `B` matrix zero) re-runs layers 12 to 27 for T passes per token through
+`jasontitus/loopedqwen` `33bc0da`, `vllm_looped_qwen38`. Overlays d (int8 dense), MTP 2, FP8 KV,
+tensor parallel over both cards, CSV setups `qwen4-vllm-f247-ov-d-loop2-mtp2` and
+`qwen4-vllm-f247-ov-d-loop3-mtp2`. Two changes to the plugin were needed on this build:
+
+- It refuses `tensor_parallel_size` above 1. The check is removed and all-zero LoRA pairs are
+  skipped instead of wrapped, which leaves only the workspace entry and the four cross-pass
+  mixers, and those act on the unsplit hidden state.
+- Launched through `--hf-overrides '{"architectures": ["LoopedQwen4Moe..."]}'`, vLLM turns
+  `torch.compile` on and fails in Dynamo, because this build keys its Qwen4 defaults on the stock
+  architecture name. The looped class is registered as `Qwen4MoeForConditionalGeneration`
+  instead.
+
+![Looped against non-looped](data/qwen4-vllm-2x3090-looped.png)
+
+Generation with the prompt already cached, total tok/s:
+
+| Requests × context each | Not looped | 2 passes | 3 passes |
+|---|---|---|---|
+| 1 × 2K / 31K / 105K / 187K | 283 / 272 / 286 / 271 | 188 / 203 / 183 / 183 | 178 / 170 / 167 / 160 |
+| 2 × 2K / 31K / 105K / 187K | 430 / 415 / 400 / 375 | 280 / 267 / 266 / 241 | 263 / 270 / 239 / 239 |
+| 4 × 2K / 31K / 105K | 711 / 676 / 651 | 388 / 431 / 401 | 365 / 387 / 387 |
+| 4 × 163K | 602 | 350 | does not fit |
+| Prompt reading, tok/s | about 8,000 | 3,500 to 4,100 | 3,100 to 3,700 |
+| FP8 pool, tokens | 994,690 | 674,336 | 515,044 |
+
+- Each extra pass keeps its own cache for the four attention layers it repeats, so a token
+  holds 14 caches at 2 passes and 18 at 3 against 10 without looping. Four requests stay cached
+  to 163K each at 2 passes and to 105K each at 3 passes (124K each does not fit).
+- Pools in this table and in the chart were measured with 0.4 GB in use on the card that drives
+  the desktop. The other sections of this document were measured with about 2.4 GB in use
+  there, which costs every build 75K to 170K tokens of pool: re-measured, stock without
+  speculation holds 1,114,814 tokens, stock MTP 1 914,285, overlays b MTP 1 925,000.
+- Four requests at 65K each measured 316 tok/s at 3 passes in one run and 363 at 62K in
+  another; single 200-token measurements spread that far.
+- Per generated token, one request: 3.6 ms without looping, 5.3 ms at 2 passes, 5.9 ms at 3.
+  Each extra pass adds the same 16 layer steps, but the first costs 1.7 ms and the second
+  0.6 ms. Draft acceptance is unchanged (2.25 to 2.4 tokens per step in all three), and CUDA
+  graph capture, the skinny GEMM kernels and the int8 kernels are active on the looped server.
+  Not profiled. The plugin replaces the model's top-level layer loop with its own, so overlays
+  that patch that loop (`hcfuse`, `pov`) may not apply to any of the 40 layers, and its entry
+  and mixer modules run as plain PyTorch on the 8,192-wide stream with float32 normalisation.
+  If the fixed part is recoverable, 2 passes would run near 230 tok/s for one request.
+- Token likelihoods against the non-looped build at 3 passes (`nllx.py`, 10,649 tokens of plain
+  text): top-1 agreement 94.8%, mean NLL 1.286 against 1.283.
+
 ## Quality: Aider polyglot
 
 Aider's polyglot benchmark (`Aider-AI/aider` `5dc9490`, `Aider-AI/polyglot-benchmark`) run
@@ -400,11 +449,15 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
 | Setup | Pass, first attempt | Pass within two attempts | Well-formed | By language (within two) |
 |---|---|---|---|---|
 | Qwen4-35B-A3B W4A16, vLLM `f247de72b` on two RTX 3090s, overlays d (int8 dense), MTP 2, FP8 KV, 200K limit, 4 threads | 49/225 (21.8%) | 145/225 (64.4%) | 95.1% | C++ 19/26, Go 22/39, Java 25/47, JavaScript 37/49, Python 27/34, Rust 15/30 |
+| The same with the looped adapter, 3 passes over layers 12 to 27 | 57/225 (25.3%) | 157/225 (69.8%) | 93.8% | C++ 16/26, Go 29/39, Java 25/47, JavaScript 39/49, Python 26/34, Rust 22/30 |
+| The same with the looped adapter, 2 passes, Go and Rust only (69 exercises) | 21/69 | 42/69 | 100% | Go 21/39, Rust 21/30 |
 | Qwen3.8-27B MLX 4-bit, TensorFold 1.3.8, one instance per RTX 3090, DFlash2 drafter, FP8 KV, 80K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread per instance | 55/225 (24.4%) | 148/225 (65.8%) | 99.6% | C++ 13/26, Go 30/39, Java 23/47, JavaScript 38/49, Python 25/34, Rust 19/30 |
 
 ![Qwen4-35B-A3B by language](data/qwen4-aider-polyglot.png)
 
 ![Qwen3.8-27B by language](data/qwen38-27b-aider-polyglot.png)
+
+![All runs by language](data/aider-polyglot-comparison.png)
 
 - Qwen4: 13 malformed responses in 11 exercises, no test timeouts, no exhausted context windows;
   2.32M prompt and 4.08M completion tokens; mean 154 s per exercise. The run stopped after 71
@@ -415,6 +468,16 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
   32,768-token limit; 1.90M prompt and 1.39M completion tokens; mean 57 s per exercise. Aider
   takes one endpoint, so two `benchmark.py` processes shared the run directory with disjoint
   `--languages`. One process was killed after 170 exercises and the rest finished with `--cont`.
+- Looped, 3 passes: Go 22 to 29 and Rust 15 to 22 against the same build without the adapter;
+  JavaScript +2, Java level, Python -1, C++ 19 to 16. 13 of the 26 C++ exercises had a
+  malformed response (11 without the adapter); no other language had more than one. 4.79M
+  completion tokens against 4.08M. Java `rational-numbers` never returned an answer: each
+  request ran to Aider's timeout, the benchmark's retry limit is 24 hours, and it was stopped
+  by hand and counted as failed (it also fails without the adapter). The run was continued
+  with `--cont` twice, once after a power loss.
+- Looped, 2 passes: Rust keeps the gain (21/30 against 22/30 at 3 passes), Go does not (21/39,
+  against 22/39 without the adapter). 1.66M completion tokens on these 69 exercises against
+  1.70M at 3 passes and 1.31M without the adapter.
 - TensorFold's defaults do not complete this benchmark on Qwen3.8-27B. Replies are capped at
   4,096 tokens and reasoning effort is unset, which builds the same prompt as `xhigh`: 388
   replies hit the cap while still reasoning and the run scored 29/225. With the cap at 32,768
