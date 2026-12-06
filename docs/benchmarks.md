@@ -506,6 +506,7 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
 | The same with the looped adapter, 3 passes over layers 12 to 27 | 57/225 (25.3%) | 157/225 (69.8%) | 93.8% | C++ 16/26, Go 29/39, Java 25/47, JavaScript 39/49, Python 26/34, Rust 22/30 |
 | The same with the looped adapter, 2 passes, Go and Rust only (69 exercises) | 21/69 | 42/69 | 100% | Go 21/39, Rust 21/30 |
 | Qwen3.8-27B MLX 4-bit, TensorFold 1.3.8, one instance per RTX 3090, DFlash2 drafter, FP8 KV, 80K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread per instance | 55/225 (24.4%) | 148/225 (65.8%) | 99.6% | C++ 13/26, Go 30/39, Java 23/47, JavaScript 38/49, Python 25/34, Rust 19/30 |
+| Qwen3.8-27B OBLITERATED (`Honkware/Qwen3.8-27B-OBLITERATED-exl3-4.0bpw`, language model unchanged, stock chat template), TensorFold 1.3.8 on one RTX 3090, DFlash2 drafter, FP8 KV, 80K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread | 12/225 (5.3%) | 56/225 (24.9%) | 98.2% | C++ 8/26, Go 11/39, Java 5/47, JavaScript 18/49, Python 9/34, Rust 5/30 |
 
 ![Qwen4-35B-A3B by language](data/qwen4-aider-polyglot.png)
 
@@ -538,6 +539,13 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
   and effort still unset, nearly every reply ran to the cap. `low` and `medium` finish.
 - At a 100K window the card that drives the desktop was 0.02 GiB short and TensorFold dropped
   the drafter on it without failing; 80K keeps the drafter on both.
+- Qwen3.8-27B OBLITERATED, with the stock run's server settings, solves 56 exercises against
+  148: 101 that stock solves fail and 9 that stock fails pass. In the failing transcripts read
+  (for example Python `book-store`) the reply is reasoning that repeats the same paragraphs
+  until it stops, with no file in it, so the starting stub is tested. 1.20M completion tokens
+  against 1.39M, 3 h 47 min on one thread. The run does not separate the abliteration from the
+  EXL3 4.0 bpw quantization, and was not repeated with thinking off, which is what the
+  checkpoint's own chat template defaults to.
 - A generated solution can allocate without bound in its tests (Rust `forth`, 5.2 GiB), which
   trips the sandbox's memory guard and kills the benchmark. The second half of the Qwen3.8 run
   killed any test process above 3 GiB, which fails that test.
