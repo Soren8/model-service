@@ -437,6 +437,28 @@ four.
   code without matching any target layer) returns 14K to 21K tokens of pool.
 - Acceptance is 2.9 to 3.2 tokens of 7 per step, as on the stock build.
 
+#### Heretic W4A16 (`darrellbest/Qwen4-35B-A3B-Heretic-W4A16`)
+
+An uncensored build (Heretic ARA on 34 matrices of layers 19 to 35; routed experts quantized with
+GPTQ to INT4 at group size 128, against group size 32 in the stock checkpoint; MTP head included
+in BF16). It loads on the stage d stack unchanged: the sm_86 skinny GEMM attaches to the same 40
+modules, the int8 dense path to the same 352 and the MTP draft head gets its int8 copy. The KV
+pool is 764,601 tokens against 994,690 for stock at the same `--gpu-memory-utilization 0.875`.
+
+![Heretic W4A16 against stock W4A16](data/qwen4-heretic-vllm-2x3090.png)
+
+Cached-pass generation speed in tok/s, MTP 2, FP8 KV, no looping (`qwen4-heretic-w4a16-vllm-f247-ov-d-mtp2`
+against `qwen4-vllm-f247-ov-d-mtp2`):
+
+| Requests | Context per request | Heretic | Stock |
+|---|---|---|---|
+| 1 | 2K / 32K / 110K / 198K | 293 / 286 / 265 / 254 | 283 / 272 / 286 / 271 |
+| 2 | 2K / 32K / 110K / 198K | 429 / 446 / 403 / 351 | 430 / 415 / 400 / 375 |
+| 4 | 2K / 32K / 110K / 163K | 580 / 639 / 630 / 532 | 711 / 676 / 651 / 602 |
+
+One and two requests are within session-to-session variation of stock; four requests are 3 to 18%
+lower in this one run.
+
 #### Looped Qwen4-35B-A3B (recurrent-depth adapter)
 
 `sliderforthewin/Looped-Qwen4-35B-A3B` (`ckpt_best_alesha_v3`, 22.8 MB of active weights, every
