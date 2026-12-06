@@ -478,6 +478,43 @@ Cached-pass generation speed in tok/s, MTP 2, FP8 KV, vision tower loaded
 Four requests at 78K each on the 3-pass pool (91% of it) were preempted and re-prefilled
 (22 tok/s total), so that point is left out of the data; 64K each ran cleanly.
 
+#### Smaller KV for the looped model (NVFP4 main KV, FP8 indexer keys, fp16 GDN state)
+
+Qwen4's full-attention layers run on the QSA sparse backend, whose pool per token holds main K+V
+(FP8: 512 B per KV head) and a compressed indexer key (BF16: 64 B), and whose block is sized to
+one GDN state (fp32 SSM state plus BF16 conv state, 1,089,536 B). Three changes shrink it, all in
+an isolated copy of the vLLM package (`temp/model-service-stack/kv4/`, diffs `kv4.diff` and
+`idx/idx.diff`), not in the working install:
+
+- `--kv-cache-dtype nvfp4` (288 B per KV head): vLLM gates it to sm_89 and later. On sm_86 it
+  needs a software E4M3 encode of the per-group scales in the store kernel, the looped
+  architecture name accepted, and a `customize_spec` on the indexer backend (the first non-SSM
+  backend registered, which is the one block sizing asks) so the page is sized at 288 B rather
+  than 512 B. Decode uses FlashInfer's existing QSA sparse kernel, which builds for sm_86.
+- `--attention-config '{"indexer_kv_dtype":"fp8"}'` (32 B): the indexer's Triton kernels use
+  `fp8e4nv`, which does not lower below sm_89. The cache is passed as bytes instead, written by
+  a software encoder and decoded per tile in the scan; the query stays BF16.
+- `--mamba-ssm-cache-dtype float16`: no code change. A simulation of one real layer over 200K
+  tokens put the output error from the rounded state at 0.6% for fp16 and 5.3% for bf16 (36% on
+  the worst long-memory head), so fp16 is the one to use.
+
+Stock Qwen4, 3 looped passes, MTP 2, text only (`qwen4-vllm-f247-ov-d-loop3-mtp2-kv4all`): the
+block is 1,984 tokens and the pool 678,688 tokens from 4.65 GiB of KV memory, 146K tokens per
+GiB against 80K for FP8 (515K from 6.46 GiB, or 437K from 5.46 GiB, in the earlier FP8 runs).
+The KV memory vLLM gets varies between starts with what else is on GPU 0.
+
+![Looped Qwen4 with the smaller KV against FP8](data/qwen4-looped-kv4-vllm-2x3090.png)
+
+Cached-pass generation speed in tok/s:
+
+| Requests | Context per request | Smaller KV | FP8 |
+|---|---|---|---|
+| 1 | 2K / 32K / 64K / 110K / 198K | 163 / 165 / 161 / 162 / 155 | 178 / 170 / - / 166 / 160 |
+| 2 | 2K / 32K / 64K / 110K / 198K | 248 / 277 / 264 / 249 / 236 | 263 / 270 / - / 239 / 239 |
+| 4 | 2K / 32K / 64K / 110K | 357 / 474 / 457 / 392 | 305 / 340 / 312 / 322 |
+
+Output quality under these three changes is not established by the sweep.
+
 #### Looped Qwen4-35B-A3B (recurrent-depth adapter)
 
 `sliderforthewin/Looped-Qwen4-35B-A3B` (`ckpt_best_alesha_v3`, 22.8 MB of active weights, every
