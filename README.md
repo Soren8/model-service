@@ -106,42 +106,19 @@ at 31K, 68 at 105K and 48 at 190K. The GPU holds about 290,000 tokens in total,
 so `-c 288000 -np 4` gives four 72,000-token slots (304 tok/s in total for four
 short requests, 120 at 70K each).
 
-### Qwen3.8 27B OBLITERATED on TensorFold (`qwen3.8-27b-obliterated`)
+### TensorFold engine (`tensorfold`)
 
-Runs `Honkware/Qwen3.8-27B-OBLITERATED-exl3-4.0bpw` on engine `tensorfold`
-(release binary pinned in the `Dockerfile`, built with `ENGINE_TENSORFOLD=on`)
-with the stock `z-lab/Qwen3.8-27B-DFlash2` drafter, an FP8 KV cache, one
-160,000-token stream, tool calls and image input (PNG, JPEG, WebP).
+Built with `ENGINE_TENSORFOLD=on` from the release binary pinned in the
+`Dockerfile`, with what its image input (`--vision`) loads at run time:
+cuBLASLt 13 and the JPEG and WebP decoders. `config/example.toml` has the
+engine entry and no model for it. A model entry passes the checkpoint as the
+first of its `args`.
 
-The published checkpoint does not serve images as it is:
-
-- Its vision tower is EXL3-quantized, which TensorFold does not load.
-  `vision-transplant` writes a copy with the unquantized tower of the stock
-  model. Where the checkpoint keeps vision tensors unquantized they equal the
-  stock ones, so the tower is not part of the OBLITERATED edit; the language
-  model is copied unchanged.
-- Its chat template has no image or tool-call path, so the entry passes the
-  stock template with `--chat-template`.
-
-To prepare the files (the stock tower and template come from
-`TensorFold/Qwen3.8-27B-MLX-4bit`):
-
-```sh
-cargo run --release --bin vision-transplant -- \
-    <Honkware snapshot dir> <TensorFold MLX snapshot dir> /tmp/stockvis
-cp -rL /tmp/stockvis "$MODEL_DIR/tensorfold/qwen3.8-27b-oblit-exl3-stockvis"
-cp <TensorFold MLX snapshot dir>/chat_template.jinja \
-    "$MODEL_DIR/tensorfold/qwen3.8-27b-oblit-exl3-stockvis/chat_template.stock.jinja"
-cp -rL <DFlash2 snapshot dir> "$MODEL_DIR/tensorfold/Qwen3.8-27B-DFlash2"
-```
-
-`vision-transplant` links the files it does not rewrite, so `cp -rL` is what
-makes the result self-contained.
-
-On an RTX 3090 the model takes 15.79 GiB with the vision tower (14.25 GiB
-without) and the 160,000-token stream 5.78 GiB: 22,317 MiB in total. TensorFold
-also keeps a prompt cache in host memory, 4 GiB here. Replies reason by default;
-a request can send `chat_template_kwargs {"enable_thinking": false}`.
+`vision-transplant SRC_DIR STOCK_DIR DST_DIR` prepares EXL3 checkpoints whose
+vision tower is EXL3-quantized, which TensorFold does not load: it writes a
+copy with the unquantized `vision_tower.*` tensors of a stock MLX checkpoint in
+place of `model.visual.*`. It links the files it does not rewrite, so copy the
+result with `cp -rL`. `docs/benchmarks.md` has the case it was written for.
 
 ### SenseNova Loop 9B (`sensenova-loop-9b`)
 
