@@ -104,13 +104,29 @@ Same method; rows are in the CSV under the setup names given.
 | Same with `--spec-type draft-mtp`, 1 × 200K, 23.1 GB (`qwen4-35b-a3b-llamacpp-q4-mtp-1x200k`) | 2K / 105K / 188K | 153 / 100 / 80 | | 2,774 / 3,203 / 2,913 |
 | Same with `--spec-type draft-mtp`, 2 × 110K, 23.3 GB (`qwen4-35b-a3b-llamacpp-q4-mtp-2x110k`; second column is 2 requests) | 2K / 105K | 166 / 109 | 237 / 136 | |
 
-![Qwen4-35B-A3B on one RTX 3090 with llama.cpp](data/qwen4-llamacpp-1x3090.png)
+![One RTX 3090: Qwen4-35B-A3B on llama.cpp and Qwen3.8-27B on TensorFold](data/qwen4-llamacpp-1x3090.png)
 
-Generation with the prompt cached. A repeat of the two-request grid
-(`qwen4-35b-a3b-llamacpp-q4-mtp-2x110k-b`) measured 174 / 189 / 138 tok/s at 2K / 31K / 105K
-each, against 237 at 2K in the first run. vLLM `f247de72b` does not load the W4A16 checkpoint
-on one card without `--cpu-offload-gb` (22.8 GiB allocated before the KV pool); no 3-bit
-vLLM-format checkpoint was found.
+Generation with the prompt cached, total tok/s, one RTX 3090 with nothing offloaded. Qwen4 on
+llama.cpp by `--spec-draft-n-max` (CSV setups `qwen4-35b-a3b-llamacpp-q4-mtpN-1x200k`,
+`-2x110k`, `-4x50k`; the default is 3):
+
+| Draft tokens | 1 × 2K / 31K / 105K / 190K | 2 × 2K / 31K / 105K | 4 × 2K / 31K / 47K |
+|---|---|---|---|
+| none | 121 / 98 / 69 / 46 | 197 / 140 / 80 | 294 / 180 / (98 at 94K) |
+| 1 | 155 / 140 / 99 / 86 | 238 / 185 / 129 | 357 / 252 / 222 |
+| 2 | 167 / 142 / 112 / 91 | 262 / 194 / 132 | 377 / 267 / 231 |
+| 3 | 152 / 129 / 107 / 84 | 228 / 199 / 144 | 367 / 254 / 236 |
+| 4 | 137 / 116 / 92 / 61 | 194 / 172 / 115 | 305 / 216 / 182 |
+
+- Draft lengths 1 to 3 are within about 10% of each other; 4 is 10 to 30% slower.
+- Qwen3.8-27B on TensorFold with DFlash2, re-measured (`tf-qwen27-df2-1x160k`,
+  `tf-qwen27-df2-2x56k`): one request 124 / 88 / 64 / 57 / 49 tok/s at 2K / 31K / 75K / 109K /
+  158K; two requests 132 / 93 / 58 in total at 2K / 31K / 52K each. Four streams at a 22K
+  window serve without the drafter (`drafts: copies`).
+- Two TensorFold instances each keep an 8 GiB prompt cache in host memory by default
+  (`--prompt-cache-gib`).
+- vLLM `f247de72b` does not load the W4A16 checkpoint on one card without `--cpu-offload-gb`
+  (22.8 GiB allocated before the KV pool); no 3-bit vLLM-format checkpoint was found.
 
 - On TensorFold the DFlash2 drafter gives Qwen3.8-27B about 3 times the plain speed at every depth.
   One stream with the drafter needs 5.78 GiB at a 160K window and 7.02 GiB at 200K against 5.9 GiB
