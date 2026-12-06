@@ -89,6 +89,18 @@ and 136 tok/s at 105K each. Without MTP the same GPU holds 380,000 tokens in tot
 needs about 3 KB more per token of context. Output quality with the 4-bit KV
 cache has not been measured.
 
+### Qwen4 35B-A3B OBLITERATED (`qwen4-35b-a3b-obliterated`)
+
+Runs `Qwen4-35B-A3B-OBLITERATED-Q4_K_M.gguf` from
+`$MODEL_DIR/OBLITERATUS/Qwen4-35B-A3B-OBLITERATED/` on engine `llamacpp` with a
+4-bit KV cache. The file has no MTP head, so the entry sets no `--spec-type`;
+with `draft-mtp` llama.cpp aborts at load ("MTP block missing"). Text only.
+
+Measured on an RTX 3090 without drafts: 135 tok/s at 2K of filled context, 106
+at 31K, 68 at 105K and 48 at 190K. The GPU holds about 290,000 tokens in total,
+so `-c 288000 -np 4` gives four 72,000-token slots (304 tok/s in total for four
+short requests, 120 at 70K each).
+
 ### SenseNova Loop 9B (`sensenova-loop-9b`)
 
 Runs the official GGUF files from `sensenova/SenseNova-Loop-9B-GGUF`, including

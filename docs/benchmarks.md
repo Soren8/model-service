@@ -128,6 +128,30 @@ llama.cpp by `--spec-draft-n-max` (CSV setups `qwen4-35b-a3b-llamacpp-q4-mtpN-1x
 - vLLM `f247de72b` does not load the W4A16 checkpoint on one card without `--cpu-offload-gb`
   (22.8 GiB allocated before the KV pool); no 3-bit vLLM-format checkpoint was found.
 
+`Qwen4-35B-A3B-OBLITERATED-Q4_K_M.gguf` (35.5 GB file, 21.1 GB on the card at a 16K window) on
+the same llama.cpp build, against the stock IQ4_XS file, on one card and split over two
+(`CUDA_VISIBLE_DEVICES=0,1`, `-c 800000 -np 4`). It has no MTP head: `--spec-type draft-mtp`
+aborts with "MTP block missing". CSV setups `qwen4-35b-oblit-q4km-llamacpp-*`,
+`qwen4-35b-a3b-llamacpp-q4-2gpu-4x200k` and `-mtp2-2gpu-4x200k`.
+
+![OBLITERATED against stock, one and two RTX 3090s](data/qwen4-obliterated-llamacpp.png)
+
+| Four requests, total tok/s | 2K | 31K | 47K | 94K | 190K |
+|---|---|---|---|---|---|
+| OBLITERATED, one card (4 × 72K) | 304 | 182 | 149 | 120 at 70K | |
+| OBLITERATED, two cards | 287 | 181 | 150 | 99 | 59 |
+| Stock, no drafts, one card (4 × 95K) | 294 | 180 | 148 | 98 | |
+| Stock, no drafts, two cards | 281 | 175 | 147 | 98 | 59 |
+| Stock, MTP 2, one card (4 × 50K) | 377 | 267 | 231 | | |
+| Stock, MTP 2, two cards | 355 | 247 | 232 | 169 | 125 |
+
+- A second card adds context and no speed: llama.cpp splits the layers over the cards and runs
+  them in sequence. One request on two cards: 129 / 103 / 68 / 49 tok/s at 2K / 31K / 105K / 190K
+  for OBLITERATED, 159 / 139 / 111 / 89 for stock with MTP 2.
+- Two requests on the four-slot two-card server total less than one request at short context
+  (OBLITERATED 109 against 129, stock MTP 2 143 against 159) and varied between sessions (92 and
+  124 at 31K and 47K).
+
 - On TensorFold the DFlash2 drafter gives Qwen3.8-27B about 3 times the plain speed at every depth.
   One stream with the drafter needs 5.78 GiB at a 160K window and 7.02 GiB at 200K against 5.9 GiB
   available after the weights, so 160K is about the largest window that keeps it. Past that
