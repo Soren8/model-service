@@ -2,6 +2,9 @@ services:
   model-service:
     build:
       context: .
+      args:
+        ENGINE_LLAMACPP_SENSENOVA_LOOP: ${ENGINE_LLAMACPP_SENSENOVA_LOOP:-off}
+        ENGINE_LIGHTLLM_SENSENOVA_LOOP: ${ENGINE_LIGHTLLM_SENSENOVA_LOOP:-off}
     image: model-service:local
     deploy:
       resources:

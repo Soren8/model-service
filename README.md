@@ -52,6 +52,11 @@ The NVIDIA Container Toolkit is required. The llama.cpp engines are built for
 CUDA architecture 86 (RTX 30 series); override the `CUDA_ARCHITECTURES` build
 argument for other GPUs.
 
+The image always contains engine `llamacpp`. The two SenseNova Loop engines are
+built only when `ENGINE_LLAMACPP_SENSENOVA_LOOP=on` or
+`ENGINE_LIGHTLLM_SENSENOVA_LOOP=on` is set in `.env`; a model whose engine was
+not built fails to load.
+
 ## Models
 
 4-bit is the default quantization level for every model here: Q4_K_M for GGUF,

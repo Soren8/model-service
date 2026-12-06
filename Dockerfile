@@ -1,10 +1,15 @@
 # syntax=docker/dockerfile:1.7
 
+# Optional engines, "on" or "off". An engine that is off is not built and its
+# directory under /opt/engines/ is empty.
+ARG ENGINE_LLAMACPP_SENSENOVA_LOOP=off
+ARG ENGINE_LIGHTLLM_SENSENOVA_LOOP=off
+
 # SenseNova Loop is not in a llama.cpp release yet. This engine builds the
 # upstream pull request (ggml-org/llama.cpp#32588) at a pinned commit.
 # The CUDA backend calls the driver library (libcuda.so.1), which exists only at
 # run time, so executables are linked with those symbols left unresolved.
-FROM nvidia/cuda:12.8.1-devel-ubuntu24.04@sha256:520292dbb4f755fd360766059e62956e9379485d9e073bbd2f6e3c20c270ed66 AS llamacpp-sensenova-loop
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04@sha256:520292dbb4f755fd360766059e62956e9379485d9e073bbd2f6e3c20c270ed66 AS llamacpp-sensenova-loop-on
 ARG SENSENOVA_LOOP_LLAMA_CPP_REPO=https://github.com/ggml-org/llama.cpp.git
 ARG SENSENOVA_LOOP_LLAMA_CPP_REVISION=b7146929e8d33336bd647fb71c8a993b0e2a84b2
 # 86 is the RTX 30 series. Use a semicolon-separated list for other GPUs.
@@ -32,6 +37,11 @@ RUN cmake -S /src -B /src/build \
     && cmake --build /src/build --config Release --target llama-server -j"${BUILD_JOBS}" \
     && cmake --install /src/build --prefix /opt/engine \
     && install -D -m 755 /src/build/bin/llama-server /opt/engine/bin/llama-server
+
+FROM scratch AS llamacpp-sensenova-loop-off
+WORKDIR /opt/engine
+
+FROM llamacpp-sensenova-loop-${ENGINE_LLAMACPP_SENSENOVA_LOOP} AS llamacpp-sensenova-loop
 
 # Upstream llama.cpp at a pinned commit that has Qwen4 support. Linked the same way.
 FROM nvidia/cuda:12.8.1-devel-ubuntu24.04@sha256:520292dbb4f755fd360766059e62956e9379485d9e073bbd2f6e3c20c270ed66 AS llamacpp
@@ -64,7 +74,7 @@ RUN cmake -S /src -B /src/build \
 
 # SenseNova Loop support lives in an unmerged LightLLM pull request (ModelTC/LightLLM#1757).
 # This builds its branch at a pinned commit with the 4-bit KV cache patch.
-FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867 AS lightllm-sensenova-loop
+FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867 AS lightllm-sensenova-loop-on
 ARG LIGHTLLM_REPO=https://github.com/wangshiyu119/LightLLM.git
 ARG LIGHTLLM_REVISION=7826352c45143f6d4b2b081e20e7495adec4f8f4
 ARG LIGHTLLM_PYTHON_VERSION=3.10
@@ -96,6 +106,11 @@ RUN /opt/engines/lightllm-sensenova-loop/env/bin/pip install --no-cache-dir \
     cbor2==6.3.0 gguf==0.19.0 openai-harmony==0.0.8 \
     && /opt/engines/lightllm-sensenova-loop/env/bin/pip install --no-cache-dir \
     --no-deps -e /opt/engines/lightllm-sensenova-loop/src
+
+FROM scratch AS lightllm-sensenova-loop-off
+WORKDIR /opt/engines/lightllm-sensenova-loop
+
+FROM lightllm-sensenova-loop-${ENGINE_LIGHTLLM_SENSENOVA_LOOP} AS lightllm-sensenova-loop
 
 FROM rust:1.98.0-slim-bookworm@sha256:1469a27c125cb5a3aebfa4f4e4665d935b02fb72cc093b2c974b3d740e43f157 AS service
 ARG BUILD_JOBS=2
