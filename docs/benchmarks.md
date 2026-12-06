@@ -104,6 +104,14 @@ Same method; rows are in the CSV under the setup names given.
 | Same with `--spec-type draft-mtp`, 1 × 200K, 23.1 GB (`qwen4-35b-a3b-llamacpp-q4-mtp-1x200k`) | 2K / 105K / 188K | 153 / 100 / 80 | | 2,774 / 3,203 / 2,913 |
 | Same with `--spec-type draft-mtp`, 2 × 110K, 23.3 GB (`qwen4-35b-a3b-llamacpp-q4-mtp-2x110k`; second column is 2 requests) | 2K / 105K | 166 / 109 | 237 / 136 | |
 
+![Qwen4-35B-A3B on one RTX 3090 with llama.cpp](data/qwen4-llamacpp-1x3090.png)
+
+Generation with the prompt cached. A repeat of the two-request grid
+(`qwen4-35b-a3b-llamacpp-q4-mtp-2x110k-b`) measured 174 / 189 / 138 tok/s at 2K / 31K / 105K
+each, against 237 at 2K in the first run. vLLM `f247de72b` does not load the W4A16 checkpoint
+on one card without `--cpu-offload-gb` (22.8 GiB allocated before the KV pool); no 3-bit
+vLLM-format checkpoint was found.
+
 - On TensorFold the DFlash2 drafter gives Qwen3.8-27B about 3 times the plain speed at every depth.
   One stream with the drafter needs 5.78 GiB at a 160K window and 7.02 GiB at 200K against 5.9 GiB
   available after the weights, so 160K is about the largest window that keeps it. Past that

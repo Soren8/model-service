@@ -676,3 +676,9 @@ qwen4-vllm-f247-ov-d-loop3-mtp2,fill,4,31749,200,40.25,3155,38.0,151.8,20905
 qwen4-vllm-f247-ov-d-loop3-mtp2,cached,4,31749,200,1.70,74725,85.1,340.4,20905
 qwen4-vllm-f247-ov-d-loop3-mtp2,fill,4,110103,200,143.96,3059,38.9,155.6,20905
 qwen4-vllm-f247-ov-d-loop3-mtp2,cached,4,110103,200,1.84,239009,80.5,322.2,20905
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k-b,fill,2,1915,200,1.39,2752,110.5,221.0,23325
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k-b,cached,2,1915,200,0.15,25249,87.2,174.3,23325
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k-b,fill,2,30678,200,18.62,3295,57.0,114.0,23325
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k-b,cached,2,30678,200,0.30,207364,94.6,189.2,23325
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k-b,fill,2,104802,200,50.74,4131,43.6,87.2,23325
+qwen4-35b-a3b-llamacpp-q4-mtp-2x110k-b,cached,2,104802,200,0.62,338591,69.2,138.4,23325
