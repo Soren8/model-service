@@ -1,0 +1,383 @@
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
+@@ -10,11 +10,154 @@
+ )
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import tl, triton
++from triton.language.extra import libdevice
+ from vllm.utils.flashinfer import has_flashinfer_topk_varlen_gvr2
+ from vllm.utils.math_utils import round_up
+ 
+ _TOPK_WORKSPACE_BYTES = 1024 * 1024
+ _DECODE_BLOCK_N = 64
++# Warps of the decode logits kernel per cache element type (GB300 tuning for
++# bf16/fp8; uint8 = e4m3 bytes below sm_89, tuned on an RTX 3090).
++_DECODE_NUM_WARPS = {torch.bfloat16: 2, torch.float8_e4m3fn: 1, torch.uint8: 4}
++
++
++def e4m3_bytes_below_sm89(dtype: torch.dtype) -> bool:
++    """An e4m3 indexer cache on a GPU without Triton fp8e4nv (below sm_89): the
++    kernels read and write its raw bytes and Q stays 16-bit."""
++    return dtype == torch.float8_e4m3fn and not current_platform.has_device_capability(
++        89
++    )
++
++
++def indexer_query_dtype(cache_dtype: torch.dtype) -> torch.dtype:
++    """Dtype of the indexer Q fed to the logits kernels for a cache dtype."""
++    return torch.bfloat16 if e4m3_bytes_below_sm89(cache_dtype) else cache_dtype
++
++
++def _scan_operands(
++    q: torch.Tensor, k_cache: torch.Tensor
++) -> tuple[torch.Tensor, torch.Tensor]:
++    """Q and the compressed K cache as the logits kernels take them."""
++    if e4m3_bytes_below_sm89(k_cache.dtype):
++        assert q.dtype in (torch.bfloat16, torch.float16), (
++            "below sm_89 an e4m3 indexer cache takes a 16-bit Q"
++        )
++        return q, k_cache.view(torch.uint8)
++    assert q.dtype == k_cache.dtype, "Q and the compressed K cache must match"
++    return q, k_cache
++
++
++@triton.jit
++def e4m3_encode(x):
++    """fp32 -> e4m3fn byte without fp8 hardware: round to nearest even with
++    exact subnormals, saturating at +-448 (as cvt.rn.satfinite.e4m3x2 on sm_89+).
++    NaN inputs are not handled."""
++    x = x.to(tl.float32)
++    sign = (x.to(tl.uint32, bitcast=True) >> 24) & 0x80
++    a = tl.minimum(tl.abs(x), 448.0)
++    bits = a.to(tl.uint32, bitcast=True)
++    # Normal codes: round the fp32 mantissa to 3 bits (ties to even) and
++    # rebias the exponent from 127 to 7.
++    normal = ((bits + 0x7FFFF + ((bits >> 20) & 1)) >> 20) - (120 << 3)
++    # Subnormal codes (|x| < 2^-6) are multiples of 2^-9; 8 rounds up to 2^-6.
++    subnormal = libdevice.rint(a * 512.0).to(tl.uint32)
++    code = tl.where(a < 0.015625, subnormal, normal)
++    return (code | sign).to(tl.uint8)
++
++
++@triton.jit
++def e4m3_bytes_to_fp16_x2m8(tile):
++    """uint8 e4m3 codes -> fp16 of x * 2^-8, exact for every finite code (the
++    sm<89 byte decode of ops/qsa.py's _maybe_dequant, which cannot be imported
++    here without a cycle). Callers scale the fp32 result by 256."""
++    return tl.inline_asm_elementwise(
++        asm="""
++        {
++        .reg .b32 rot, high;
++        shf.r.wrap.b32 rot, $2, $2, 1;
++        lop3.b32 high, $2, rot, 0x80808080, 0xE4;
++        prmt.b32 $0, rot, high, 0x5043;
++        prmt.b32 $1, rot, high, 0x7261;
++        and.b32 $0, $0, 0xBF80BF80;
++        and.b32 $1, $1, 0xBF80BF80;
++        }
++        """,
++        constraints="=r,=r,r",
++        args=[tile],
++        dtype=tl.float16,
++        is_pure=True,
++        pack=4,
++    )
++
++
++@triton.jit
++def _store_e4m3_rows_kernel(
++    cache_ptr,
++    slots_ptr,
++    rows_ptr,
++    stride_cache_block,
++    stride_cache_token,
++    stride_rows_row,
++    num_blocks,
++    PAGE_SIZE: tl.constexpr,
++    WIDTH: tl.constexpr,
++    ROWS_PER_PROG: tl.constexpr,
++    num_rows,
++) -> None:
++    rows = tl.program_id(0) * ROWS_PER_PROG + tl.arange(0, ROWS_PER_PROG)
++    dims = tl.arange(0, WIDTH)
++    live = rows < num_rows
++    slots = tl.load(slots_ptr + rows, mask=live, other=-1).to(tl.int64)
++    valid = live & (slots >= 0) & (slots < num_blocks * PAGE_SIZE)
++    safe = tl.maximum(slots, 0)
++    values = tl.load(
++        rows_ptr + rows.to(tl.int64)[:, None] * stride_rows_row + dims[None, :],
++        mask=valid[:, None],
++        other=0.0,
++    )
++    tl.store(
++        cache_ptr
++        + (safe // PAGE_SIZE)[:, None] * stride_cache_block
++        + (safe % PAGE_SIZE)[:, None] * stride_cache_token
++        + dims[None, :],
++        e4m3_encode(values),
++        mask=valid[:, None],
++    )
++
++
++def qsa_store_indexer_rows(
++    cache: torch.Tensor, slot_mapping: torch.Tensor, rows: torch.Tensor
++) -> None:
++    """Store compressed indexer keys; below sm_89 an e4m3 cache is written as
++    software-encoded bytes, everything else takes qsa_store_cache_rows."""
++    if not e4m3_bytes_below_sm89(cache.dtype):
++        from .qsa import qsa_store_cache_rows
++
++        qsa_store_cache_rows(cache, slot_mapping, rows)
++        return
++    if rows.ndim == 3:
++        assert rows.shape[1] == 1, "QSA cache rows must have one head"
++        rows = rows[:, 0]
++    assert cache.ndim == 4 and cache.shape[2] == 1 and cache.stride(3) == 1
++    assert rows.shape == (slot_mapping.numel(), cache.shape[3])
++    assert rows.stride(1) == 1
++    if not rows.shape[0]:
++        return
++    rows_per_prog = 4
++    _store_e4m3_rows_kernel[(triton.cdiv(rows.shape[0], rows_per_prog),)](
++        cache.view(torch.uint8),
++        slot_mapping,
++        rows,
++        cache.stride(0),
++        cache.stride(1),
++        rows.stride(0),
++        cache.shape[0],
++        PAGE_SIZE=cache.shape[1],
++        WIDTH=cache.shape[3],
++        ROWS_PER_PROG=rows_per_prog,
++        num_rows=rows.shape[0],
++        num_warps=1,
++    )
+ 
+ 
+ @triton.jit
+@@ -78,6 +221,10 @@
+         mask=valid_query[None, :] & (dims[:, None] < HEAD_DIM),
+         other=0.0,
+     )
++    # uint8 cache: e4m3 bytes below sm_89, decoded to fp16 * 2^-8 per tile.
++    K_BYTES: tl.constexpr = k_cache_ptr.dtype.element_ty == tl.uint8
++    if K_BYTES:
++        query = query.to(tl.float16)
+     column_offsets = tl.arange(0, BLOCK_N)
+     for tile in tl.range(tile_start, tile_end, num_stages=STAGES):
+         columns = tile * BLOCK_N + column_offsets
+@@ -95,10 +242,14 @@
+             + page_offset[:, None] * stride_cache_token
+             + dims[None, :],
+             mask=live[:, None] & (dims[None, :] < HEAD_DIM),
+-            other=0.0,
++            other=0,
+             eviction_policy="evict_first",
+         )
++        if K_BYTES:
++            keys = e4m3_bytes_to_fp16_x2m8(keys)
+         scores = tl.dot(keys, query, out_dtype=tl.float32)
++        if K_BYTES:
++            scores = scores * 256.0
+         scores = tl.where(valid_query[None, :], tl.maximum(scores, 0.0), 0.0)
+         scores = tl.reshape(
+             scores,
+@@ -194,6 +345,9 @@
+         & (dims[:, None] < HEAD_DIM),
+         other=0.0,
+     )
++    K_BYTES: tl.constexpr = k_cache_ptr.dtype.element_ty == tl.uint8
++    if K_BYTES:
++        query = query.to(tl.float16)
+     column_offsets = tl.arange(0, BLOCK_N)
+     for tile in tl.range(k_tile_start, k_tile_end, num_stages=STAGES):
+         columns = tile * BLOCK_N + column_offsets
+@@ -211,13 +365,17 @@
+             + page_offset[:, None] * stride_cache_token
+             + dims[None, :],
+             mask=live[:, None] & (dims[None, :] < HEAD_DIM),
+-            other=0.0,
++            other=0,
+             eviction_policy="evict_first",
+         )
++        if K_BYTES:
++            keys = e4m3_bytes_to_fp16_x2m8(keys)
+         # With an fp8 cache, SM90 lowers this dot to reduced-precision wgmma
+         # accumulation; SM100 tcgen05 accumulates in fp32. The SM90 error
+         # (~1e-4 relative) is far below the e4m3 quantization noise floor.
+         scores = tl.dot(keys, query, out_dtype=tl.float32)
++        if K_BYTES:
++            scores = scores * 256.0
+         scores = tl.reshape(scores, (BLOCK_N, TILE_R, NUM_HEADS_PADDED))
+         score = tl.sum(tl.maximum(scores, 0.0), axis=2)
+         store_mask = (
+@@ -347,6 +505,9 @@
+     if not profiles:
+         return ()
+ 
++    q_dtype = indexer_query_dtype(k_cache.dtype)
++    if e4m3_bytes_below_sm89(k_cache.dtype):
++        k_cache = k_cache.view(torch.uint8)
+     k_cache_ptr = TritonWarmupTensor(k_cache.dtype, shape=tuple(k_cache.shape))
+     page_table_ptr = TritonWarmupTensor(
+         page_table.dtype,
+@@ -357,7 +518,7 @@
+     for decode_query_len, num_requests in profiles:
+         num_rows = decode_query_len * num_requests
+         q_ptr = TritonWarmupTensor(
+-            k_cache.dtype,
++            q_dtype,
+             shape=(num_rows, num_heads, head_dim),
+         )
+         logits_ptr = TritonWarmupTensor(
+@@ -388,7 +549,7 @@
+             STAGES=2,
+             launch_pdl=use_pdl,
+             # tuned on GB300
+-            num_warps=1 if k_cache.dtype == torch.float8_e4m3fn else 2,
++            num_warps=_DECODE_NUM_WARPS[k_cache.dtype],
+             grid=(
+                 num_requests,
+                 triton.cdiv(columns, _DECODE_BLOCK_N * tiles_per_program),
+@@ -424,6 +585,8 @@
+     # tuned on GB300
+     if k_cache.dtype == torch.float8_e4m3fn:
+         TILE_R, STAGES, num_warps = 32, 2, 8
++    elif k_cache.dtype == torch.uint8:
++        TILE_R, STAGES, num_warps = _PREFILL_BYTES_CONFIG
+     else:
+         TILE_R, STAGES, num_warps = 64, 2, 4
+     BLOCK_N = 64
+@@ -468,6 +631,10 @@
+     return min(max(64, width), max_columns)
+ 
+ 
++# (TILE_R, STAGES, num_warps) of the prefill logits kernel over e4m3 bytes.
++_PREFILL_BYTES_CONFIG = (32, 2, 4)  # RTX 3090: 0.82 ms vs 1.07 ms at (64, 2, 4)
++
++
+ # sparse_indexer_topk_backend values QSA supports; "auto" prefers gvr_2.
+ QSA_TOPK_BACKENDS = ("auto", "flashinfer_gvr2", "cooperative", "persistent")
+ 
+@@ -643,7 +810,7 @@
+     assert token_topk % compress_ratio == 0
+     assert block_indices.shape == (q.shape[0], token_topk // compress_ratio)
+     assert decode_query_len > 0 and q.shape[0] % decode_query_len == 0
+-    assert q.dtype == k_cache.dtype, "Q and the compressed K cache must match"
++    q, k_cache = _scan_operands(q, k_cache)
+     num_requests = q.shape[0] // decode_query_len
+     assert page_table.shape[0] == num_requests
+     assert visible_blocks.shape == (q.shape[0],)
+@@ -676,7 +843,7 @@
+         STAGES=2,
+         launch_pdl=use_pdl,
+         # tuned on GB300
+-        num_warps=1 if k_cache.dtype == torch.float8_e4m3fn else 2,
++        num_warps=_DECODE_NUM_WARPS[k_cache.dtype],
+     )
+     _topk(
+         logits,
+@@ -723,7 +890,7 @@
+     """
+     assert token_topk % compress_ratio == 0
+     assert block_indices.shape == (q.shape[0], token_topk // compress_ratio)
+-    assert q.dtype == k_cache.dtype, "Q and the compressed K cache must match"
++    q, k_cache = _scan_operands(q, k_cache)
+     rows = q.shape[0]
+     logits_width = qsa_prefill_logits_width(
+         max_seq_len, compress_ratio, page_table.shape[1] * k_cache.shape[1]
+@@ -769,6 +936,9 @@
+ 
+ 
+ __all__ = [
++    "e4m3_bytes_below_sm89",
++    "indexer_query_dtype",
++    "qsa_store_indexer_rows",
+     "qsa_selected_tokens",
+     "qsa_selection_count",
+     "qsa_selection_width",
+--- a/vllm/models/qwen4_exp/nvidia/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa_indexer.py
+@@ -177,6 +177,10 @@
+                 "by the Qwen4Exp QSA indexer (only 'bf16' or 'fp8')."
+             )
+         self.indexer_dtype = indexer_dtype
++        from .ops.qsa_indexer import indexer_query_dtype
++
++        # Below sm_89 an e4m3 cache is byte-decoded and Q stays BF16.
++        self.query_dtype = indexer_query_dtype(indexer_dtype)
+         self.raw_key_cache = QSARawKeyCache(
+             head_size=self.index_head_dim,
+             dtype=torch.bfloat16,
+@@ -263,6 +267,7 @@
+         from .ops.qsa_indexer import (
+             qsa_select_paged_decode,
+             qsa_select_paged_prefill,
++            qsa_store_indexer_rows,
+         )
+ 
+         raw_metadata, compressed_metadata = metadata
+@@ -290,7 +295,7 @@
+                 num_tokens,
+                 self.index_n_heads,
+                 self.index_head_dim,
+-                dtype=self.indexer_dtype,
++                dtype=self.query_dtype,
+             )
+             main_kv_cache = main_kv_cache.transpose(1, 2)
+             if attn.kv_cache_dtype in ("fp8", "fp8_e4m3"):
+@@ -334,7 +339,7 @@
+             q = projected_q.reshape(-1, self.index_n_heads, self.index_head_dim)
+             q = self.q_layernorm(q.reshape(-1, self.index_head_dim)).reshape_as(q)
+             q = apply_qsa_rope(self.rotary_emb, positions, q)
+-            q = q.to(self.indexer_dtype)
++            q = q.to(self.query_dtype)
+ 
+             raw_key_cache = raw_key_state_cache.key_cache
+             rope_position_cache = raw_key_state_cache.rope_position_cache
+@@ -370,7 +375,7 @@
+                 first_positions,
+                 compressed_keys,
+             )
+-            qsa_store_cache_rows(
++            qsa_store_indexer_rows(
+                 compressed_key_cache,
+                 compressed_metadata.slot_mapping,
+                 compressed_keys,
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py
+@@ -7,6 +7,7 @@
+ from vllm.platforms import current_platform
+ from vllm.triton_utils import tl, triton
+ 
++from .qsa_indexer import e4m3_bytes_below_sm89, e4m3_encode
+ from .qsa_nvfp4 import _store_qat_row
+ 
+ 
+@@ -467,12 +468,16 @@
+             )
+             compressed_block = (compressed_slot // COMP_PAGE_SIZE).to(tl.int64)
+             compressed_row = compressed_slot % COMP_PAGE_SIZE
++            compressed_key = tl.reshape(y, (D,))
++            if compressed_cache_ptr.dtype.element_ty == tl.uint8:
++                # e4m3 bytes below sm_89: software encode.
++                compressed_key = e4m3_encode(compressed_key)
+             tl.store(
+                 compressed_cache_ptr
+                 + compressed_block * compressed_cache_stride_block
+                 + compressed_row * compressed_cache_stride_token
+                 + dims,
+-                tl.reshape(y, (D,)),
++                compressed_key,
+                 mask=valid,
+             )
+ 
+@@ -589,6 +594,8 @@
+     assert cos_sin_cache.is_contiguous()
+     assert state_cache.stride(-1) == 1
+     assert compressed_cache.stride(-1) == 1
++    if e4m3_bytes_below_sm89(compressed_cache.dtype):
++        compressed_cache = compressed_cache.view(torch.uint8)
+     assert k_work_metadata.ndim == 2 and k_work_metadata.shape[1] == 2
+     is_2d_positions = positions.ndim == 2
+     is_k_mrope = bool(mrope_section)
