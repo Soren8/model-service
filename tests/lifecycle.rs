@@ -19,6 +19,8 @@ struct Model<'a> {
     vram_mib: u64,
     args: &'a [&'a str],
     idle_unload_secs: Option<u64>,
+    aliases: &'a [&'a str],
+    env: &'a [(&'a str, &'a str)],
 }
 
 impl<'a> Model<'a> {
@@ -28,7 +30,19 @@ impl<'a> Model<'a> {
             vram_mib,
             args: &[],
             idle_unload_secs: None,
+            aliases: &[],
+            env: &[],
         }
+    }
+
+    fn aliases(mut self, aliases: &'a [&'a str]) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    fn env(mut self, env: &'a [(&'a str, &'a str)]) -> Self {
+        self.env = env;
+        self
     }
 
     fn args(mut self, args: &'a [&'a str]) -> Self {
@@ -74,7 +88,7 @@ impl Service {
             "[server]\nlisten = \"127.0.0.1:0\"\nidle_unload_secs = 300\nload_timeout_secs = 20\n\
              stop_grace_secs = 5\nengine_port_range = [{lo}, {hi}]\n\n\
              [gpu]\nvram_budget_mib = {budget}\n\n\
-             [engines.mock]\ncommand = [{}]\n",
+             [engines.mock]\ncommand = [{}]\nenv = {{ MOCK_ENGINE_TAG = \"engine\" }}\n",
             command.join(", ")
         );
         for m in models {
@@ -94,6 +108,14 @@ impl Service {
             ));
             if let Some(idle) = m.idle_unload_secs {
                 toml.push_str(&format!("idle_unload_secs = {idle}\n"));
+            }
+            if !m.aliases.is_empty() {
+                let aliases: Vec<String> = m.aliases.iter().map(|a| q(a)).collect();
+                toml.push_str(&format!("aliases = [{}]\n", aliases.join(", ")));
+            }
+            if !m.env.is_empty() {
+                let env: Vec<String> = m.env.iter().map(|(k, v)| format!("{k} = {}", q(v))).collect();
+                toml.push_str(&format!("env = {{ {} }}\n", env.join(", ")));
             }
         }
         let config = Config::from_toml_str(&toml).unwrap();
@@ -285,6 +307,56 @@ async fn first_request_loads_on_demand() {
 
     svc.stop().await;
     assert!(!alive(pid), "shutdown must stop engines");
+}
+
+#[tokio::test]
+async fn aliases_route_to_their_model_and_are_not_listed() {
+    let svc = Service::start(
+        100,
+        &[
+            Model::new("a", 10),
+            Model::new("b", 10).aliases(&["local", "local-model"]),
+        ],
+    )
+    .await;
+    for name in ["local", "local-model", "b"] {
+        let body = svc.chat_ok(name).await;
+        assert_eq!(body["model"], "b", "{name}");
+    }
+    assert!(!svc.pid_path("a").exists(), "an alias of b must not load a");
+
+    let body: Value = svc
+        .client
+        .get(format!("{}/v1/models", svc.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ids: Vec<&str> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["a", "b"]);
+    svc.stop().await;
+}
+
+#[tokio::test]
+async fn model_env_is_set_over_engine_env() {
+    let svc = Service::start(
+        100,
+        &[
+            Model::new("plain", 10),
+            Model::new("tuned", 10).env(&[("MOCK_ENGINE_TAG", "model")]),
+        ],
+    )
+    .await;
+    assert_eq!(svc.chat_ok("plain").await["tag"], "engine");
+    assert_eq!(svc.chat_ok("tuned").await["tag"], "model");
+    svc.stop().await;
 }
 
 #[tokio::test]

@@ -111,6 +111,7 @@ async fn completions(State(args): State<Arc<Args>>, body: Bytes) -> Response {
     if request.get("stream").and_then(Value::as_bool) != Some(true) {
         return Json(json!({
             "model": args.name,
+            "tag": std::env::var("MOCK_ENGINE_TAG").ok(),
             "choices": [{
                 "index": 0,
                 "message": { "role": "assistant", "content": format!("hello from {}", args.name) },
