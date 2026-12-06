@@ -119,7 +119,8 @@ args = [
 command = ["/opt/engines/tensorfold/bin/tensorfold-native", "serve"]
 env = { LD_LIBRARY_PATH = "/opt/engines/tensorfold/lib", TENSORFOLD_LIBTURBOJPEG = "/opt/engines/tensorfold/lib/libturbojpeg.so.0", TENSORFOLD_LIBWEBP = "/opt/engines/tensorfold/lib/libwebpdecoder.so.3", HF_HUB_OFFLINE = "1" }
 
-# Two RTX 3090s only: MODEL_SERVICE_GPU=0,1 in .env. Overlay and all-reduce
+# Two RTX 3090s only: MODEL_SERVICE_GPU=0,1 in .env. Models are read from the
+# Hugging Face cache mounted at /hf (HF_CACHE_DIR in .env). Overlay and all-reduce
 # settings are those of overlay set "d" in docs/benchmarks.md.
 [engines.vllm-qwen4]
 command = ["/opt/engines/vllm-qwen4/venv/bin/python", "-m", "vllm.entrypoints.cli.main", "serve"]
@@ -178,7 +179,7 @@ engine = "vllm-qwen4"
 vram_mib = 23000
 aliases = ["local", "local-model"]
 args = [
-    "/models/qwen4/Qwen4-35B-A3B-W4A16-Jaython-Heretic",
+    "/hf/hub/models--local--Qwen4-35B-A3B-W4A16-Jaython-Heretic/snapshots/transplant-1",
     "--served-model-name", "qwen4-35b-a3b-jaython-heretic", "local", "local-model",
     "--trust-remote-code",
     "--engram-config.disk_offload", "true",
@@ -205,7 +206,7 @@ engine = "vllm-qwen4"
 # 69 with FP8 KV, against 37 of 69 without looping.
 vram_mib = 23000
 args = [
-    "/models/Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE",
+    "/hf/hub/models--Tech2wild--Qwen4-35B-A3B-W4A16-FP8PLE/snapshots/ee8dacf40c7a45f43a4ede1843499e99cbfb09b1",
     "--served-model-name", "qwen4-35b-a3b-looped",
     "--trust-remote-code",
     "--engram-config.disk_offload", "true",
@@ -225,7 +226,7 @@ args = [
 
 [models.env]
 VLLM_LOOPED_REPLACE_STOCK = "1"
-VLLM_LOOPED_CKPT = "/models/sliderforthewin/Looped-Qwen4-35B-A3B/ckpt_best_alesha_v3.safetensors"
+VLLM_LOOPED_CKPT = "/hf/hub/models--sliderforthewin--Looped-Qwen4-35B-A3B/snapshots/7b08957d6bf36562a825e3c248285c37f6c361b6/ckpt_best_alesha_v3.safetensors"
 VLLM_LOOPED_NUM_PASSES = "3"
 VLLM_LOOPED_CD_OMEGA = "0.0"
 VLLM_LOOPED_CD_REF = "first"

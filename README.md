@@ -145,6 +145,9 @@ by digest, and runs it on Python 3.12 with the dependencies pinned in
   all-reduce buffer out of `/dev/shm`, so tensor parallel runs within the
   container's `shm_size`.
 
+The engine's models are read from the Hugging Face cache, mounted read-only at
+`/hf` from `HF_CACHE_DIR` (default `~/.cache/huggingface`).
+
 The engine needs both GPUs: set `MODEL_SERVICE_GPU=0,1`. Its models declare the
 whole `vram_budget_mib`, because the budget is one number and they fill both
 cards to `--gpu-memory-utilization 0.875` (about 21 and 18 GiB with the desktop
@@ -160,11 +163,13 @@ seconds on a first start, within the default `load_timeout_secs` of 300.
 
 #### Qwen4 35B-A3B Jaython Heretic (`qwen4-35b-a3b-jaython-heretic`)
 
-Place the checkpoint at `$MODEL_DIR/qwen4/Qwen4-35B-A3B-W4A16-Jaython-Heretic/`.
-It is the stock `Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` checkpoint with the 52
-BF16 tensors listed in `heretic_patch_manifest.json` of
+Read from the Hugging Face cache at
+`hub/models--local--Qwen4-35B-A3B-W4A16-Jaython-Heretic/snapshots/transplant-1/`.
+It is not a hub repository: it is the stock
+`Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` checkpoint with the 52 BF16 tensors
+listed in `heretic_patch_manifest.json` of
 `Jaython/Qwen4-35B-A3B-FP8-Uncensored` (Heretic ARA, trial 100) copied in, which
-rewrites five shards. Copy it with `cp -rL` if the unchanged shards are links.
+rewrites five shards.
 
 No looping, vision tower on, MTP with 2 drafts, 4-bit main KV (`nvfp4`), FP8
 indexer keys and an fp16 GDN state. 4 requests of up to 200,000 tokens share a
@@ -172,10 +177,10 @@ KV pool of 1,252,459 tokens.
 
 #### Qwen4 35B-A3B looped (`qwen4-35b-a3b-looped`)
 
-Place the stock checkpoint at `$MODEL_DIR/Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE/`
-and `ckpt_best_alesha_v3.safetensors` with its `.json`, from
-`sliderforthewin/Looped-Qwen4-35B-A3B`, in
-`$MODEL_DIR/sliderforthewin/Looped-Qwen4-35B-A3B/`.
+Read from the Hugging Face cache: `Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` and,
+from `sliderforthewin/Looped-Qwen4-35B-A3B`, `ckpt_best_alesha_v3.safetensors`
+with its `.json`. The entry names their snapshot directories, so a newer
+revision needs its path updated.
 
 The adapter re-runs layers 12 to 27 for 3 passes per token; the entry's `env`
 turns the plugin on, which is otherwise installed but inactive. Otherwise the
