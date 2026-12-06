@@ -30,7 +30,9 @@ RUN cmake -S /src -B /src/build \
     && cmake --install /src/build --prefix /opt/engine \
     && install -D -m 755 /src/build/bin/llama-server /opt/engine/bin/llama-server
 
-# Upstream llama.cpp at a pinned commit that has Qwen4 support.
+# Upstream llama.cpp at a pinned commit that has Qwen4 support. Its CUDA backend
+# calls the driver library (libcuda.so.1), which exists only at run time, so the
+# executable is linked with those symbols left for the NVIDIA runtime to supply.
 FROM nvidia/cuda:12.8.1-devel-ubuntu24.04@sha256:520292dbb4f755fd360766059e62956e9379485d9e073bbd2f6e3c20c270ed66 AS llamacpp
 ARG LLAMA_CPP_REPO=https://github.com/ggml-org/llama.cpp.git
 ARG LLAMA_CPP_REVISION=59b716523f1ba73be12a9f0f51eb4c072b7fa523
@@ -47,6 +49,7 @@ RUN git init /src \
 RUN cmake -S /src -B /src/build \
     -DCMAKE_BUILD_TYPE=Release \
     -DGGML_CUDA=ON \
+    -DCMAKE_EXE_LINKER_FLAGS="-Wl,--allow-shlib-undefined" \
     -DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCHITECTURES}" \
     -DLLAMA_BUILD_TESTS=OFF \
     -DLLAMA_BUILD_EXAMPLES=OFF \
