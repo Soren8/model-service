@@ -459,6 +459,25 @@ against `qwen4-vllm-f247-ov-d-mtp2`):
 One and two requests are within session-to-session variation of stock; four requests are 3 to 18%
 lower in this one run.
 
+The loop adapter trained on stock Qwen4 (`ckpt_best_alesha_v3`, layers 12 to 27) loads on the
+Heretic weights unchanged, and the checkpoint's BF16 vision tower loads when
+`--language-model-only` is dropped (JPEG, PNG and WebP inputs answered correctly). With both,
+the KV pool is 458,407 tokens at 2 passes and 345,132 at 3.
+
+![Heretic W4A16 looped against no looping](data/qwen4-heretic-looped-vllm-2x3090.png)
+
+Cached-pass generation speed in tok/s, MTP 2, FP8 KV, vision tower loaded
+(`qwen4-heretic-w4a16-vllm-f247-ov-d-loop{2,3}-mtp2-vision`):
+
+| Requests | 2 passes (context: tok/s) | 3 passes (context: tok/s) |
+|---|---|---|
+| 1 | 2K: 209, 32K: 209, 110K: 228, 198K: 209 | 2K: 182, 32K: 190, 110K: 160, 198K: 168 |
+| 2 | 2K: 332, 32K: 318, 110K: 326, 198K: 280 | 2K: 255, 32K: 269, 110K: 248, 160K: 267 |
+| 4 | 2K: 458, 32K: 507, 105K: 524 | 2K: 375, 32K: 370, 64K: 469 |
+
+Four requests at 78K each on the 3-pass pool (91% of it) were preempted and re-prefilled
+(22 tok/s total), so that point is left out of the data; 64K each ran cleanly.
+
 #### Looped Qwen4-35B-A3B (recurrent-depth adapter)
 
 `sliderforthewin/Looped-Qwen4-35B-A3B` (`ckpt_best_alesha_v3`, 22.8 MB of active weights, every
