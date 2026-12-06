@@ -4,6 +4,7 @@
 # directory under /opt/engines/ is empty.
 ARG ENGINE_LLAMACPP_SENSENOVA_LOOP=off
 ARG ENGINE_LIGHTLLM_SENSENOVA_LOOP=off
+ARG ENGINE_TENSORFOLD=off
 
 # SenseNova Loop is not in a llama.cpp release yet. This engine builds the
 # upstream pull request (ggml-org/llama.cpp#32588) at a pinned commit.
@@ -112,6 +113,52 @@ WORKDIR /opt/engines/lightllm-sensenova-loop
 
 FROM lightllm-sensenova-loop-${ENGINE_LIGHTLLM_SENSENOVA_LOOP} AS lightllm-sensenova-loop
 
+# TensorFold is distributed as a release binary. Image input (--vision) loads
+# cuBLASLt 13 and exact releases of the JPEG and WebP decoders at run time.
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04@sha256:520292dbb4f755fd360766059e62956e9379485d9e073bbd2f6e3c20c270ed66 AS tensorfold-on
+ARG TENSORFOLD_VERSION=1.3.8
+ARG TENSORFOLD_SHA256=b79df3b9bd9369fa5ef5627a5a245e4c15a799d69beb8bb10a5467df270f1939
+ARG TENSORFOLD_CUBLAS_VERSION=13.1.1.3
+ARG LIBJPEG_TURBO_REVISION=9217719d3a58633923b096af4c1d50d304768a64
+ARG LIBWEBP_REVISION=4fa21912338357f89e4fd51cf2368325b59e9bd9
+ARG BUILD_JOBS=2
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl cmake git build-essential nasm python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/tensorfold.tar.gz \
+    "https://github.com/ashhart/TensorFold/releases/download/v${TENSORFOLD_VERSION}/tensorfold-${TENSORFOLD_VERSION}-linux-x86_64.tar.gz" \
+    && echo "${TENSORFOLD_SHA256}  /tmp/tensorfold.tar.gz" | sha256sum -c - \
+    && mkdir -p /opt/engine \
+    && tar -xzf /tmp/tensorfold.tar.gz -C /opt/engine --strip-components=1 \
+    && rm /tmp/tensorfold.tar.gz
+RUN python3 -m pip download --no-deps --only-binary=:all: -d /tmp/cublas \
+    "nvidia-cublas==${TENSORFOLD_CUBLAS_VERSION}" \
+    && python3 -m zipfile -e /tmp/cublas/*.whl /tmp/cublas/x \
+    && install -m 755 /tmp/cublas/x/nvidia/cu13/lib/libcublasLt.so.13 /opt/engine/lib/ \
+    && rm -rf /tmp/cublas
+# libjpeg-turbo 3.1.4.1: TensorFold refuses any other release.
+RUN git init /src/libjpeg-turbo \
+    && git -C /src/libjpeg-turbo remote add origin https://github.com/libjpeg-turbo/libjpeg-turbo.git \
+    && git -C /src/libjpeg-turbo fetch --depth 1 origin "${LIBJPEG_TURBO_REVISION}" \
+    && git -C /src/libjpeg-turbo checkout --detach FETCH_HEAD \
+    && cmake -S /src/libjpeg-turbo -B /src/libjpeg-turbo/build -DCMAKE_BUILD_TYPE=Release -DENABLE_STATIC=OFF \
+    && cmake --build /src/libjpeg-turbo/build --target turbojpeg -j"${BUILD_JOBS}" \
+    && cp -a /src/libjpeg-turbo/build/libturbojpeg.so.0* /opt/engine/lib/
+# libwebp 1.6.0.
+RUN git init /src/libwebp \
+    && git -C /src/libwebp remote add origin https://github.com/webmproject/libwebp.git \
+    && git -C /src/libwebp fetch --depth 1 origin "${LIBWEBP_REVISION}" \
+    && git -C /src/libwebp checkout --detach FETCH_HEAD \
+    && cmake -S /src/libwebp -B /src/libwebp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+    && cmake --build /src/libwebp/build --target webpdecoder -j"${BUILD_JOBS}" \
+    && cp -a /src/libwebp/build/libwebpdecoder.so.3* /opt/engine/lib/
+
+FROM scratch AS tensorfold-off
+WORKDIR /opt/engine
+
+FROM tensorfold-${ENGINE_TENSORFOLD} AS tensorfold
+
 FROM rust:1.98.0-slim-bookworm@sha256:1469a27c125cb5a3aebfa4f4e4665d935b02fb72cc093b2c974b3d740e43f157 AS service
 ARG BUILD_JOBS=2
 ENV CARGO_BUILD_JOBS=${BUILD_JOBS}
@@ -133,6 +180,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=llamacpp-sensenova-loop /opt/engine/ /opt/engines/llamacpp-sensenova-loop/
 COPY --from=llamacpp /opt/engine/ /opt/engines/llamacpp/
 COPY --from=lightllm-sensenova-loop /opt/engines/lightllm-sensenova-loop/ /opt/engines/lightllm-sensenova-loop/
+COPY --from=tensorfold /opt/engine/ /opt/engines/tensorfold/
 COPY --from=service /build/target/release/model-service /usr/local/bin/model-service
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/model-service"]

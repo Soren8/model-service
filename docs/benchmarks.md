@@ -721,6 +721,23 @@ llama.cpp for comparison: 2 loops 197/282/397 at 2/4/8 and 832 at 16; 4 loops 11
 - It serves Qwen3.8-27B (MLX 4-bit, NVFP4 or EXL3, with a DFlash2 drafter or the MTP head); its
   model list has no Inkling 2 Mini or SenseNova Loop, and Dory appears only in its known issues.
 - KV options are BF16 and `--kv-cache fp8`; there is no 4-bit KV.
+- `Honkware/Qwen3.8-27B-OBLITERATED-exl3-4.0bpw` loads as text with the stock DFlash2 drafter
+  attached (14.25 GiB, one 160K FP8 stream on a 3090). Image input needed four changes:
+  - `--vision` rejects the checkpoint: its vision tower is EXL3-quantized (`trellis`, `suh`,
+    `svh` tensors, MLP width padded from 4,304 to 4,352) and TensorFold wants plain BF16 tensors
+    (`model.visual.patch_embed.proj.weight: f16 …, expected bf16`, then `checkpoint has no tensor
+    model.visual.blocks.0.attn.proj.weight`). Replacing `model.visual.*` with the tower from
+    `TensorFold/Qwen3.8-27B-MLX-4bit` (`vision_tower.*`, 3-D convolution weights moved from
+    channel-last to channel-first) loads; the 250 vision tensors the checkpoint keeps unquantized
+    match stock to within 3e-8. The model then takes 15.79 GiB and 160K still fits.
+  - The checkpoint's chat template writes no image placeholder (HTTP 500 "the chat template wrote
+    no image placeholder") and has no tool-call path; `--chat-template` with the stock template
+    fixes both.
+  - `--vision` loads `libcublasLt.so.13` at run time.
+  - JPEG needs `libturbojpeg` from libjpeg-turbo 3.1.4.1 exactly (3.2.1 is refused: "the library
+    has another release, whose pixels can differ") and WebP needs `libwebpdecoder.so.3` from
+    libwebp 1.6.0, named by `TENSORFOLD_LIBTURBOJPEG` and `TENSORFOLD_LIBWEBP`. PNG needs neither.
+- A server bound to a non-loopback address serves without an API key unless one is set.
 
 ### SGLang
 

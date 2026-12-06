@@ -37,7 +37,15 @@ name = "mock-engine"
 path = "src/bin/mock-engine.rs"
 required-features = ["test-support"]
 
+[[bin]]
+name = "vision-transplant"
+path = "src/bin/vision-transplant.rs"
+
 [[test]]
 name = "lifecycle"
 path = "tests/lifecycle.rs"
 required-features = ["test-support"]
+
+[[test]]
+name = "vision_transplant"
+path = "tests/vision_transplant.rs"

@@ -114,3 +114,27 @@ args = [
     "--top-p", "0.95",
     "--top-k", "20",
 ]
+
+[engines.tensorfold]
+command = ["/opt/engines/tensorfold/bin/tensorfold-native", "serve"]
+env = { LD_LIBRARY_PATH = "/opt/engines/tensorfold/lib", TENSORFOLD_LIBTURBOJPEG = "/opt/engines/tensorfold/lib/libturbojpeg.so.0", TENSORFOLD_LIBWEBP = "/opt/engines/tensorfold/lib/libwebpdecoder.so.3", HF_HUB_OFFLINE = "1" }
+
+[[models]]
+id = "qwen3.8-27b-obliterated"
+engine = "tensorfold"
+# Measured on an RTX 3090 with the window below allocated: 22,317 MiB.
+vram_mib = 22400
+args = [
+    # The checkpoint built by vision-transplant; see the README.
+    "/models/tensorfold/qwen3.8-27b-oblit-exl3-stockvis",
+    "--drafter", "/models/tensorfold/Qwen3.8-27B-DFlash2",
+    "--alias", "qwen3.8-27b-obliterated",
+    "--no-update-check",
+    "--context", "160000",
+    "--parallel", "1",
+    "--kv-cache", "fp8",
+    "--prompt-cache-gib", "4",
+    "--vision",
+    # The checkpoint's own template has no image or tool-call path.
+    "--chat-template", "/models/tensorfold/qwen3.8-27b-oblit-exl3-stockvis/chat_template.stock.jinja",
+]

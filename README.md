@@ -52,10 +52,10 @@ The NVIDIA Container Toolkit is required. The llama.cpp engines are built for
 CUDA architecture 86 (RTX 30 series); override the `CUDA_ARCHITECTURES` build
 argument for other GPUs.
 
-The image always contains engine `llamacpp`. The two SenseNova Loop engines are
-built only when `ENGINE_LLAMACPP_SENSENOVA_LOOP=on` or
-`ENGINE_LIGHTLLM_SENSENOVA_LOOP=on` is set in `.env`; a model whose engine was
-not built fails to load.
+The image always contains engine `llamacpp`. The other engines are built only
+when their switch is set to `on` in `.env`: `ENGINE_LLAMACPP_SENSENOVA_LOOP`,
+`ENGINE_LIGHTLLM_SENSENOVA_LOOP` and `ENGINE_TENSORFOLD`. A model whose engine
+was not built fails to load.
 
 ## Models
 
@@ -105,6 +105,43 @@ Measured on an RTX 3090 without drafts: 135 tok/s at 2K of filled context, 106
 at 31K, 68 at 105K and 48 at 190K. The GPU holds about 290,000 tokens in total,
 so `-c 288000 -np 4` gives four 72,000-token slots (304 tok/s in total for four
 short requests, 120 at 70K each).
+
+### Qwen3.8 27B OBLITERATED on TensorFold (`qwen3.8-27b-obliterated`)
+
+Runs `Honkware/Qwen3.8-27B-OBLITERATED-exl3-4.0bpw` on engine `tensorfold`
+(release binary pinned in the `Dockerfile`, built with `ENGINE_TENSORFOLD=on`)
+with the stock `z-lab/Qwen3.8-27B-DFlash2` drafter, an FP8 KV cache, one
+160,000-token stream, tool calls and image input (PNG, JPEG, WebP).
+
+The published checkpoint does not serve images as it is:
+
+- Its vision tower is EXL3-quantized, which TensorFold does not load.
+  `vision-transplant` writes a copy with the unquantized tower of the stock
+  model. Where the checkpoint keeps vision tensors unquantized they equal the
+  stock ones, so the tower is not part of the OBLITERATED edit; the language
+  model is copied unchanged.
+- Its chat template has no image or tool-call path, so the entry passes the
+  stock template with `--chat-template`.
+
+To prepare the files (the stock tower and template come from
+`TensorFold/Qwen3.8-27B-MLX-4bit`):
+
+```sh
+cargo run --release --bin vision-transplant -- \
+    <Honkware snapshot dir> <TensorFold MLX snapshot dir> /tmp/stockvis
+cp -rL /tmp/stockvis "$MODEL_DIR/tensorfold/qwen3.8-27b-oblit-exl3-stockvis"
+cp <TensorFold MLX snapshot dir>/chat_template.jinja \
+    "$MODEL_DIR/tensorfold/qwen3.8-27b-oblit-exl3-stockvis/chat_template.stock.jinja"
+cp -rL <DFlash2 snapshot dir> "$MODEL_DIR/tensorfold/Qwen3.8-27B-DFlash2"
+```
+
+`vision-transplant` links the files it does not rewrite, so `cp -rL` is what
+makes the result self-contained.
+
+On an RTX 3090 the model takes 15.79 GiB with the vision tower (14.25 GiB
+without) and the 160,000-token stream 5.78 GiB: 22,317 MiB in total. TensorFold
+also keeps a prompt cache in host memory, 4 GiB here. Replies reason by default;
+a request can send `chat_template_kwargs {"enable_thinking": false}`.
 
 ### SenseNova Loop 9B (`sensenova-loop-9b`)
 
