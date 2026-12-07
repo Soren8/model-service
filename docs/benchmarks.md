@@ -164,6 +164,10 @@ second pass, prefill from the first. Raw rows are in
 
   ![Gemma 4 31B, MTP assistant against DFlash2](data/gemma4-31b-mtp-dflash2.png)
 
+- Qwen3.8-27B, preferred setup: vLLM over both cards with `cyankiwi/Qwen3.8-27B-AWQ-INT4`, tensor
+  parallel 2, FP8 KV and `z-lab/Qwen3.8-27B-DFlash2` at 7 drafts (`--speculative-config
+  '{"model":"<Qwen3.8-27B-DFlash2>","method":"dflash","num_speculative_tokens":7}'`). It holds
+  about 98 tok/s at 126K, where TensorFold on one card falls to 56.
 - Qwen3.8-27B, 4-bit, MTP head against DFlash2. vLLM `f247de72b` over both cards with
   `cyankiwi/Qwen3.8-27B-AWQ-INT4` (4-bit weights in groups of 32, BF16 embeddings, LM head and MTP
   head; 20 GB, too large for one card beside a cache), tensor parallel 2,
