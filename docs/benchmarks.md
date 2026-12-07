@@ -596,6 +596,7 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
 | The same with the looped adapter, 3 passes over layers 12 to 27 | 57/225 (25.3%) | 157/225 (69.8%) | 93.8% | C++ 16/26, Go 29/39, Java 25/47, JavaScript 39/49, Python 26/34, Rust 22/30 |
 | The same with the looped adapter, 2 passes, Go and Rust only (69 exercises) | 21/69 | 42/69 | 100% | Go 21/39, Rust 21/30 |
 | Qwen3.8-27B MLX 4-bit, TensorFold 1.3.8, one instance per RTX 3090, DFlash2 drafter, FP8 KV, 80K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread per instance | 55/225 (24.4%) | 148/225 (65.8%) | 99.6% | C++ 13/26, Go 30/39, Java 23/47, JavaScript 38/49, Python 25/34, Rust 19/30 |
+| Qwen3.8-27B Coletti uncensored (`albinwoo/Qwen3.8-27B-Uncensored-oQ4e-fp16` cast to BF16), TensorFold 1.3.8, one instance per RTX 3090, DFlash2 drafter, FP8 KV, 70K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread per instance | 54/225 (24.0%) | 151/225 (67.1%) | 100% | C++ 16/26, Go 26/39, Java 28/47, JavaScript 35/49, Python 26/34, Rust 20/30 |
 | Qwen3.8-27B OBLITERATED (`Honkware/Qwen3.8-27B-OBLITERATED-exl3-4.0bpw`, language model unchanged, stock chat template), TensorFold 1.3.8 on one RTX 3090, DFlash2 drafter, FP8 KV, 80K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread | 12/225 (5.3%) | 56/225 (24.9%) | 98.2% | C++ 8/26, Go 11/39, Java 5/47, JavaScript 18/49, Python 9/34, Rust 5/30 |
 
 ![Qwen4-35B-A3B by language](data/qwen4-aider-polyglot.png)
@@ -603,6 +604,14 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
 ![Qwen3.8-27B by language](data/qwen38-27b-aider-polyglot.png)
 
 ![All runs by language](data/aider-polyglot-comparison.png)
+
+![Qwen3.8-27B Coletti against stock](data/qwen38-27b-coletti-aider-polyglot.png)
+
+- Coletti's uncensored Qwen3.8-27B scores level with stock (151 against 148): the two runs
+  disagree on 37 exercises, 20 solved only by Coletti's build and 17 only by stock. No malformed
+  responses, 2 test timeouts, no replies cut at the window; 2.05M prompt and 1.30M completion
+  tokens; mean 52 s per exercise. The first 18 exercises ran with the drafter dropped on one card
+  (see the speed section); the run was then continued with `--cont` and the drafter on both.
 
 - Qwen4: 13 malformed responses in 11 exercises, no test timeouts, no exhausted context windows;
   2.32M prompt and 4.08M completion tokens; mean 154 s per exercise. The run stopped after 71
