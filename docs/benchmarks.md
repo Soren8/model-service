@@ -192,6 +192,9 @@ second pass, prefill from the first. Raw rows are in
     card reads 1,188 / 1,038 / 829 / 674 tok/s (1.6 s, 30 s, 91 s, 187 s).
   - TensorFold on one card is fastest at 2K, but vLLM on two cards with DFlash2 is ahead from 31K and
     holds 98 tok/s at 126K against 56. The two engines differ in card count here, not only in engine.
+  - Served for use as two sequences of up to 131K (`--max-num-seqs 2`, KV pool 304,684 tokens with
+    the vision tower on, 339,177 text-only), `--reasoning-parser qwen3 --enable-auto-tool-choice
+    --tool-call-parser qwen3_coder`. Images and tool calls work with DFlash2 on.
   - `kaitchup/Qwen3.8-27B-hum-balanced-MTP-16.2GB` fits vLLM on one card, but is a mixed 3- and 4-bit
     AutoRound build (3-bit MLP, 8-bit activations, about 3.5 bits per linear weight), so it was not
     used for this comparison.
@@ -798,6 +801,25 @@ The llama.cpp run had no malformed responses or test timeouts; one problem exhau
 context window given to Aider; mean 366 s per problem. Single runs at temperature 1.0 on 50
 problems: differences of a few problems are within noise.
 
+## Quality: BIG-Bench Extra Hard
+
+[BBEH](https://github.com/google-deepmind/bbeh) (code Apache-2.0, data CC-BY 4.0, commit `80d12ca`):
+23 reasoning tasks of 200 items each, plus a 460-item mini set (20 per task). Picked to measure
+the "small model smell" seen in Qwen4-35B-A3B chat (wrong counts, swapped objects, losing track of
+a scene): of the open benchmarks with published mixture-of-experts and dense scores, it showed the
+largest automatic-scored gap (Gemma 4 31B 74.4 against 26B-A4B 64.8). Several tasks track state
+directly: shuffled objects, object counting, object properties, spatial reasoning, web of lies,
+zebra puzzles, temporal sequences and disambiguation.
+
+- Each prompt gets the paper's instruction to end with "The answer is: ...", and the reply's
+  content (reasoning excluded) is scored with the repository's own `evaluate_correctness`. One
+  mini item appears twice; both copies are kept and scored.
+- Settings: reasoning effort xhigh, sent explicitly, and no `max_tokens`, so a reply may use the
+  rest of the server's window. The models' own defaults differ (Qwen4-35B-A3B thinks at "high",
+  Qwen3.8-27B at "xhigh"), and a 32K output cap cut off a sizeable share of xhigh replies before
+  they answered, so runs with either were discarded.
+- Score is overall accuracy, with the per-task harmonic mean the paper also reports.
+
 ## Filled-context results
 
 Real prompts of about 105K tokens per request (30K where stated).
@@ -1014,6 +1036,8 @@ llama.cpp for comparison: 2 loops 197/282/397 at 2/4/8 and 832 at 16; 4 loops 11
 - Filled-context runs: each request gets a distinct prompt of numbered pseudo-random log lines
   sized to the target token count, seeded by size so no point shares a prefix with a smaller one
   (runs before 2026-12-07 did share it; see †). Prefill speed is prompt tokens over time to first token.
+  Since 2026-12-07 a repeat can vary the prompt (`SWEEP_REP`): new filler text and a different
+  request each time, a prose summary, a Python program or a JSON listing.
   Generation speed is measured on a second pass over the same prompts, served from the prefix
   cache, so that no request is decoding while another is still reading its prompt. Timing a
   parallel run in one pass understates generation speed several times over.
