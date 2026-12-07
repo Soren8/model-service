@@ -81,11 +81,13 @@ the model card's thinking-mode settings.
 
 Measured on an RTX 3090, 23.1 GB with the single 200,000-token slot allocated:
 
-| Filled context | Decode | Cold prefill |
+| Filled context | Decode | Cold prefill † |
 |---|---|---|
 | 2K | 153 tok/s | 2,774 tok/s |
 | 105K | 100 tok/s | 3,203 tok/s |
 | 188K | 80 tok/s | 2,913 tok/s |
+
+† Inflated past 2K: each longer prompt reused the previous one's cached prefix. To be re-measured.
 
 With MTP the GPU holds about 235,000 tokens in total, so two 110,000-token
 slots (`-c 220000 -np 2`) also fit: 237 tok/s in total for two short requests

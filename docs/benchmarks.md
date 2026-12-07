@@ -13,13 +13,18 @@ share that work. Short-prompt figures do not predict agent workloads. Always run
 
 ## Context sweep
 
+> **Prompt-reading (prefill) figures marked † are inflated.** Those sweeps built each longer prompt
+> from the previous point's text, so the engine reused the cached prefix and only read the new
+> tokens. The first (shortest) point of each run is correct; later points read too high. They are
+> due to be re-measured. Sections that say they used fresh prompts per point are not affected.
+
 Every setup measured the same way (see [Method](#method)): generation speed from the cached
 second pass, prefill from the first. Raw rows are in
 [data/context-sweep-rtx3090.csv](data/context-sweep-rtx3090.csv).
 
 ![Speed by filled context length](data/context-sweep-rtx3090.png)
 
-| Setup | Filled context | 1 request (tok/s) | 4 requests, total (tok/s) | Cold prefill, 1 request (tok/s) |
+| Setup | Filled context | 1 request (tok/s) | 4 requests, total (tok/s) | Cold prefill, 1 request (tok/s) † |
 |---|---|---|---|---|
 | Dory 4B, vLLM, FP8 KV, 2 loops (4 × 200K) | 2K | 127.2 | 457.7 | 4873 |
 | Dory 4B, vLLM, FP8 KV, 2 loops (4 × 200K) | 31K | 112.1 | 316.9 | 3995 |
@@ -169,7 +174,7 @@ second pass, prefill from the first. Raw rows are in
 
 Same method; rows are in the CSV under the setup names given.
 
-| Setup (CSV name) | Filled context | 1 request (tok/s) | 4 requests, total (tok/s) | Cold prefill (tok/s) |
+| Setup (CSV name) | Filled context | 1 request (tok/s) | 4 requests, total (tok/s) | Cold prefill (tok/s) † |
 |---|---|---|---|---|
 | Qwen3.8-27B, TensorFold, FP8 KV, DFlash2, 160K window (`tf-qwen27-fp8-1x160k`) | 2K / 105K / 152K | 120 / 61 / 46 | | 1,181 / 740 / 1,372 |
 | Qwen3.8-27B, TensorFold, FP8 KV, `--drafter-bits 4`, 131K window (`tf-qwen27-fp8-db4-1x131k`) | 2K / 31K / 105K | 124 / 88 / 61 | | 1,199 |
@@ -737,7 +742,7 @@ problems: differences of a few problems are within noise.
 
 Real prompts of about 105K tokens per request (30K where stated).
 
-| Model | Engine | KV cache | Loops | Requests × context | Generation, each (tok/s) | Total (tok/s) | Prefill (tok/s) |
+| Model | Engine | KV cache | Loops | Requests × context | Generation, each (tok/s) | Total (tok/s) | Prefill (tok/s) † |
 |---|---|---|---|---|---|---|---|
 | Dory 4B | vLLM | FP8 | 2 | 1 × 108K | 80 | 80 | 2,293 |
 | Dory 4B | vLLM | FP8 | 2 | 4 × 108K | 39 | 156 | 2,294 |
@@ -763,7 +768,7 @@ Findings:
   engines' FP8 attention paths are fast. The 4-bit KV paths (vLLM `int4_per_token_head`, LightLLM
   `int4kv`) hold far more tokens but their attention kernels are several times slower once the
   context is filled.
-- Prefill is 1,400 to 2,400 tok/s for every combination, so a cold 100K prompt takes 45 to 75
+- Prefill (†, inflated; see the note under [Context sweep](#context-sweep)) is 1,400 to 2,400 tok/s for every combination, so a cold 100K prompt takes 45 to 75
   seconds. Prefix caching hides this after the first turn.
 - Dory at depth wants 2 loops: 4 loops costs 2.5× with four full contexts.
 - The llama.cpp four-request figure may be pessimistic; prompt-cache reuse on the timed pass was
@@ -776,7 +781,7 @@ llama.cpp `b714692` (SenseNova pull-request branch, which includes upstream `ink
 support), `lmstudio-community/Inkling-2-Mini-GGUF` Q4_K_M (17.5 GB), 4 slots, no drafter. Generation
 speed is from the cached second pass.
 
-| KV cache | Filled context | 1 request (tok/s) | 4 requests, each | 4 requests, total | Prefill (tok/s) |
+| KV cache | Filled context | 1 request (tok/s) | 4 requests, each | 4 requests, total | Prefill (tok/s) † |
 |---|---|---|---|---|---|
 | q4_0, 4 × 117K, 23.8 GB | 2K | 87 | 45 | 181 | 1,821 to 2,094 |
 | q4_0 | 30K | 78 | 39 | 155 | 1,607 |
@@ -943,7 +948,8 @@ llama.cpp for comparison: 2 loops 197/282/397 at 2/4/8 and 832 at 16; 4 loops 11
 
 - Short-prompt runs: N concurrent chat completions of 400 tokens after one warm-up request.
 - Filled-context runs: each request gets a distinct prompt of numbered pseudo-random log lines
-  sized to the target token count. Prefill speed is prompt tokens over time to first token.
+  sized to the target token count, seeded by size so no point shares a prefix with a smaller one
+  (runs before 2026-12-07 did share it; see †). Prefill speed is prompt tokens over time to first token.
   Generation speed is measured on a second pass over the same prompts, served from the prefix
   cache, so that no request is decoding while another is still reading its prompt. Timing a
   parallel run in one pass understates generation speed several times over.
