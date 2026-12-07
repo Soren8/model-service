@@ -65,6 +65,37 @@ second pass, prefill from the first. Raw rows are in
 | Qwen3.8-27B, TensorFold, FP8 KV, no drafter (2 × 76K) | 31K |  | 46.6 (2 requests) |  |
 | Qwen3.8-27B, TensorFold, FP8 KV, no drafter (2 × 76K) | 71K |  | 31.5 (2 requests) |  |
 
+- Gemma 4 draft models. 12B: `mlx-community/gemma-4-12B-it-4bit` on TensorFold and
+  `cyankiwi/gemma-4-12B-it-AWQ-INT4` on vLLM, one RTX 3090, 131K window. 31B:
+  `mlx-community/gemma-4-31b-it-4bit` on TensorFold on one card (32K window, the most that fits
+  beside the drafter) and `cyankiwi/gemma-4-31B-it-AWQ-4bit` on vLLM over both cards (64K window).
+  Generation speed of one stream after the prompt is cached:
+
+  | Setup | 2K | 14K or 31K | 26K or 75K | 57K or 108K |
+  |---|---|---|---|---|
+  | 12B TensorFold, no drafter | 79.0 | 72.3 | 57.1 | 65.3 |
+  | 12B TensorFold, MTP assistant (`google/gemma-4-12B-it-assistant`) | 198.9 | 124.3 | 94.2 | 87.4 |
+  | 12B vLLM, no drafter | 78.3 | 68.6 | 57.7 | 51.7 |
+  | 12B vLLM, DFlash (`z-lab/gemma4-12B-it-DFlash`, 15 drafts) | 138.8 | 69.8 | 34.1 | 26.5 |
+  | 31B TensorFold, no drafter | 34.9 | 31.3 | 46.9 |  |
+  | 31B TensorFold, MTP assistant (`google/gemma-4-31B-it-assistant`) | 89.7 | 72.3 | 90.7 |  |
+  | 31B vLLM, two cards, no drafter | 52.9 | 50.0 | 47.6 | 42.1 |
+  | 31B vLLM, two cards, DFlash2 (`RedHatAI/gemma-4-31B-it-speculator.dflash2`, 7 drafts) | 128.8 | 103.9 | 77.2 | 66.6 |
+
+  The 12B columns are 2K, 31K, 75K and 108K; the 31B columns are 2K, 14K, 26K and 57K.
+  - TensorFold 1.3.8 on CUDA takes only the MTP assistant or an original-format DFlash drafter for
+    Gemma 4, and refuses `z-lab/gemma4-12B-it-DFlash` (`BadDraftConfig`) and every DFlash2
+    drafter. It also refuses `--kv-cache fp8` for Gemma 4 (bf16 caches only).
+  - vLLM loads Red Hat's 31B DFlash2 drafter (mean accepted length 2.6 to 3.5). The kernel build
+    for its candidate selector needs the CUDA 13 toolkit (`CUDA_HOME` at `cuda13-home`), not the
+    default one. `shawon/gemma-4-31B-it-DFlash2` loads but no draft is ever accepted; it was
+    deleted. `aaaalex111/gemma4-12b-it-DFlash2` has Gemma-style layers (`gelu_pytorch_tanh`,
+    `dflash2_config`), which vLLM's DFlash2 drafter (SiLU only) cannot run.
+  - The original DFlash drafter on the 12B helps only below about 30K: from 75K it halves the
+    speed (mean accepted length 2.65 of 15 drafts).
+
+  ![Gemma 4 draft models](data/gemma4-drafters-rtx3090.png)
+
 - Coletti's uncensored Qwen3.8-27B (`albinwoo/Qwen3.8-27B-Uncensored-oQ4e-fp16`, MLX 4-bit with some
   layers at 5 and 6 bits, 17.7 GB) stores its scales, biases and unquantized weights as F16 and F32;
   TensorFold 1.3.8 rejects them (`expected bf16`). A copy with those tensors cast to BF16 loads and
