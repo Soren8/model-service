@@ -135,8 +135,7 @@ second pass, prefill from the first. Raw rows are in
     from the previous one's text, so their prompt-reading speeds past the first point counted only
     the new tokens and read too high.
 
-  ![Gemma 4 12B MTP draft length](data/gemma4-12b-mtp-draft-length.png)
-  ![Gemma 4 12B prompt reading](data/gemma4-12b-prefill.png)
+  ![Gemma 4 12B MTP draft length and prompt reading](data/gemma4-12b-mtp-draft-length.png)
 
 - Coletti's uncensored Qwen3.8-27B (`albinwoo/Qwen3.8-27B-Uncensored-oQ4e-fp16`, MLX 4-bit with some
   layers at 5 and 6 bits, 17.7 GB) stores its scales, biases and unquantized weights as F16 and F32;
