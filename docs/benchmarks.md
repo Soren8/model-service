@@ -55,11 +55,23 @@ second pass, prefill from the first. Raw rows are in
 | Qwen3.8-27B, TensorFold, FP8 KV, DFlash2 (1 × 131K, 21.9 GB) | 31K | 87.3 |  | 1040 |
 | Qwen3.8-27B, TensorFold, FP8 KV, DFlash2 (1 × 131K, 21.9 GB) | 73K | 77.0 |  | 1235 |
 | Qwen3.8-27B, TensorFold, FP8 KV, DFlash2 (1 × 131K, 21.9 GB) | 105K | 59.0 |  | 1719 |
+| Qwen3.8-27B Coletti uncensored (oQ4e), TensorFold, FP8 KV, DFlash2 (1 × 131K, 22.6 GB) | 2K | 122.7 |  | 1178 |
+| Qwen3.8-27B Coletti uncensored (oQ4e), TensorFold, FP8 KV, DFlash2 (1 × 131K, 22.6 GB) | 31K | 85.5 |  | 1039 |
+| Qwen3.8-27B Coletti uncensored (oQ4e), TensorFold, FP8 KV, DFlash2 (1 × 131K, 22.6 GB) | 75K | 70.9 |  | 1188 |
+| Qwen3.8-27B Coletti uncensored (oQ4e), TensorFold, FP8 KV, DFlash2 (1 × 131K, 22.6 GB) | 108K | 59.1 |  | 1729 |
 | Qwen3.8-27B, TensorFold, FP8 KV, no drafter (4 × 36K) | 2K | 49.1 | 98.6 | 1192 |
 | Qwen3.8-27B, TensorFold, FP8 KV, no drafter (4 × 36K) | 31K | 35.7 | 59.4 | 1055 |
 | Qwen3.8-27B, TensorFold, FP8 KV, no drafter (2 × 76K) | 2K |  | 74.2 (2 requests) |  |
 | Qwen3.8-27B, TensorFold, FP8 KV, no drafter (2 × 76K) | 31K |  | 46.6 (2 requests) |  |
 | Qwen3.8-27B, TensorFold, FP8 KV, no drafter (2 × 76K) | 71K |  | 31.5 (2 requests) |  |
+
+- Coletti's uncensored Qwen3.8-27B (`albinwoo/Qwen3.8-27B-Uncensored-oQ4e-fp16`, MLX 4-bit with some
+  layers at 5 and 6 bits, 17.7 GB) stores its scales, biases and unquantized weights as F16 and F32;
+  TensorFold 1.3.8 rejects them (`expected bf16`). A copy with those tensors cast to BF16 loads and
+  runs at stock speed with the stock DFlash2 drafter. The model takes 17.1 GiB against 16.1 GiB, so
+  a card with more than about 2.5 GB already in use drops the drafter at a 70K window.
+
+  ![Qwen3.8-27B Coletti against stock](data/qwen38-27b-coletti-tensorfold.png)
 
 - Qwen3.8-27B on TensorFold with its DFlash2 drafter is 2 to 3 times faster than on llama.cpp for
   one request (123 against 43 tok/s short, 77 against 29 at 73K), but the weights, drafter and FP8
