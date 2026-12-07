@@ -137,6 +137,33 @@ second pass, prefill from the first. Raw rows are in
 
   ![Gemma 4 12B MTP draft length and prompt reading](data/gemma4-12b-mtp-draft-length.png)
 
+- Gemma 4 31B on vLLM over both cards (`cyankiwi/gemma-4-31B-it-AWQ-4bit`, tensor parallel 2,
+  `--disable-custom-all-reduce`, utilization 0.93): the MTP assistant against Red Hat's DFlash2.
+  Use the MTP assistant: DFlash2 is no faster and leaves less room for context (KV pool 106K to
+  111K tokens against 160K to 189K with MTP), so it tops out near a 100K window against about 150K.
+  Generation speed of one stream (tok/s), one prompt per point:
+
+  | Setup | 2K | 31K | 57K | 84K / 94K | 110K | 147K |
+  |---|---|---|---|---|---|---|
+  | No drafter | 56.6 | 50.0 | 45.0 | 38.5 | 36.3 | 32.8 |
+  | MTP, 2 drafts | 121.3 | 97.5 | 80.9 | 77.9 | 70.4 | 59.0 |
+  | MTP, 3 drafts | 132.2 | 104.9 | 79.8 | 70.5 | | |
+  | MTP, 4 drafts | 136.7 | 109.0 | 77.0 | 72.9 | 76.3 | 56.0 |
+  | MTP, 6 drafts | 140.9 | 87.2 | 76.6 | 62.0 | | |
+  | DFlash2, 3 drafts | 115.8 | 90.0 | 75.6 | 61.0 | | |
+  | DFlash2, 5 drafts | 135.9 | 106.0 | 77.8 | 77.0 / 79.6 at 94K | | |
+  | DFlash2, 7 drafts | 139.2 | 106.2 | 77.5 | 69.0 | | |
+
+  The 2K to 84K columns come from a 90K window; 110K and 147K, and DFlash2 at 94K, from the
+  largest window each fits (150K, and 100K for DFlash2). At 2K and 57K the two windows agree within
+  5%. MTP at 4 drafts leads up to 31K and at 110K; 2 drafts at 57K and 147K. Mean accepted length
+  2.3 to 2.9 for MTP, 2.4 to 3.3 for DFlash2. Reading a new prompt with no cached prefix: 1,520 /
+  1,181 / 951 / 771 / 634 / 527 tok/s at 2K / 31K / 57K / 84K / 110K / 147K without a drafter
+  (1.3 s, 26 s, 60 s, 108 s, 174 s and 279 s to the first token); MTP is 3 to 7% slower and
+  DFlash2 1 to 4% slower.
+
+  ![Gemma 4 31B, MTP assistant against DFlash2](data/gemma4-31b-mtp-dflash2.png)
+
 - Coletti's uncensored Qwen3.8-27B (`albinwoo/Qwen3.8-27B-Uncensored-oQ4e-fp16`, MLX 4-bit with some
   layers at 5 and 6 bits, 17.7 GB) stores its scales, biases and unquantized weights as F16 and F32;
   TensorFold 1.3.8 rejects them (`expected bf16`). A copy with those tensors cast to BF16 loads and
