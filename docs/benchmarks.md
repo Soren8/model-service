@@ -96,6 +96,43 @@ second pass, prefill from the first. Raw rows are in
 
   ![Gemma 4 draft models](data/gemma4-drafters-rtx3090.png)
 
+- Gemma 4 12B, preferred setup: vLLM with `cyankiwi/gemma-4-12B-it-AWQ-INT4` and Google's MTP
+  assistant at 3 draft tokens (`--speculative-config
+  '{"model":"<gemma-4-12B-it-assistant>","num_speculative_tokens":3}'`), one RTX 3090, 131K
+  window. It reads prompts fastest and holds its generation speed best at long context.
+  - Draft length, one prompt per point (generation speed of one stream, tok/s):
+
+    | Setup | 2K | 31K | 75K | 126K |
+    |---|---|---|---|---|
+    | vLLM, 1 draft | 129.2 | 98.5 | 81.8 | 70.9 |
+    | vLLM, 2 drafts | 153.7 | 133.4 | 100.8 | 82.5 |
+    | vLLM, 3 drafts | 170.2 | 138.9 | 113.6 | 89.0 |
+    | vLLM, 4 drafts | 169.7 | 136.5 | 106.1 | 83.5 |
+    | vLLM, 5 drafts | 174.2 | 141.9 | 107.6 | 82.7 |
+    | vLLM, 6 drafts | 172.4 | 138.7 | 106.6 | 80.2 |
+    | vLLM, 8 drafts | 133.0 | 68.7 | 40.0 | 23.9 |
+    | TensorFold, MTP assistant | 199.2 | 125.4 | 94.1 | 81.7 |
+
+    At 8 drafts vLLM drops below no drafter from 31K, with a mean accepted length still about 3.
+    TensorFold's `TF_MTP_DRAFTS` (1, 2, 4, 8) has no effect on Gemma 4: its draft length is fixed.
+    With different filler text at the same lengths, TensorFold gave 218.7 / 151.5 / 102.5 / 63.2
+    and vLLM at 3 drafts 150.7 / 134.5 / 113.6 / 86.1, so one prompt can move a point by 20%.
+  - Reading a new prompt with no cached prefix (tok/s, and wait for the first token):
+
+    | Prompt | TensorFold | vLLM |
+    |---|---|---|
+    | 2K | 1,608 (1.2 s) | 2,596 (0.7 s) |
+    | 31K | 1,509 (20 s) | 1,764 (17 s) |
+    | 75K | 1,066 (70 s) | 1,160 (65 s) |
+    | 126K | 794 (159 s) | 843 (149 s) |
+
+    The drafter does not change prompt reading. Sweeps before this one built each longer prompt
+    from the previous one's text, so their prompt-reading speeds past the first point counted only
+    the new tokens and read too high.
+
+  ![Gemma 4 12B MTP draft length](data/gemma4-12b-mtp-draft-length.png)
+  ![Gemma 4 12B prompt reading](data/gemma4-12b-prefill.png)
+
 - Coletti's uncensored Qwen3.8-27B (`albinwoo/Qwen3.8-27B-Uncensored-oQ4e-fp16`, MLX 4-bit with some
   layers at 5 and 6 bits, 17.7 GB) stores its scales, biases and unquantized weights as F16 and F32;
   TensorFold 1.3.8 rejects them (`expected bf16`). A copy with those tensors cast to BF16 loads and
