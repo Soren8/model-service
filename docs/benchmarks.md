@@ -164,6 +164,36 @@ second pass, prefill from the first. Raw rows are in
 
   ![Gemma 4 31B, MTP assistant against DFlash2](data/gemma4-31b-mtp-dflash2.png)
 
+- Qwen3.8-27B, 4-bit, MTP head against DFlash2. vLLM `f247de72b` over both cards with
+  `cyankiwi/Qwen3.8-27B-AWQ-INT4` (4-bit weights in groups of 32, BF16 embeddings, LM head and MTP
+  head; 20 GB, too large for one card beside a cache), tensor parallel 2,
+  `--disable-custom-all-reduce`, FP8 KV, 131K window; TensorFold 1.3.8 on one card with the MLX 4-bit
+  checkpoint and `z-lab/Qwen3.8-27B-DFlash2`. One prompt per point. Generation speed of one stream
+  (tok/s):
+
+  | Setup | 2K | 31K | 75K | 126K | KV pool |
+  |---|---|---|---|---|---|
+  | vLLM, no drafter | 68.2 | 65.0 | 61.0 | 57.5 | 613,589 |
+  | vLLM, MTP 1 draft | 93.7 | 88.2 | 84.8 | 77.3 | 517,316 |
+  | vLLM, MTP 2 drafts | 102.7 | 95.2 | 96.0 | 79.5 | 494,560 |
+  | vLLM, MTP 3 drafts | 98.0 | 92.6 | 102.1 | 77.4 | 479,723 |
+  | vLLM, MTP 4 drafts | 96.6 | 97.4 | 97.2 | 84.8 | 463,994 |
+  | vLLM, DFlash2, 7 drafts | 123.1 | 115.2 | 107.4 | 97.6 | 344,926 |
+  | TensorFold, DFlash2, one card | 132.8 | 98.2 | 66.6 | 56.3 | |
+
+  - On the 27B DFlash2 beats the MTP head at every depth: 15 to 25% over the best MTP count (mean
+    accepted length 3.7 against 2.0 to 3.0). The MTP head tops out near 2 to 4 drafts.
+  - Prompt reading on vLLM is the same with or without a drafter: about 1,780 / 1,680 / 1,410 / 1,190
+    tok/s at 2K / 31K / 75K / 126K (1.1 s, 18 s, 54 s and 106 s to the first token). TensorFold on one
+    card reads 1,188 / 1,038 / 829 / 674 tok/s (1.6 s, 30 s, 91 s, 187 s).
+  - TensorFold on one card is fastest at 2K, but vLLM on two cards with DFlash2 is ahead from 31K and
+    holds 98 tok/s at 126K against 56. The two engines differ in card count here, not only in engine.
+  - `kaitchup/Qwen3.8-27B-hum-balanced-MTP-16.2GB` fits vLLM on one card, but is a mixed 3- and 4-bit
+    AutoRound build (3-bit MLP, 8-bit activations, about 3.5 bits per linear weight), so it was not
+    used for this comparison.
+
+  ![Qwen3.8-27B, MTP head against DFlash2](data/qwen38-27b-mtp-dflash2.png)
+
 - Coletti's uncensored Qwen3.8-27B (`albinwoo/Qwen3.8-27B-Uncensored-oQ4e-fp16`, MLX 4-bit with some
   layers at 5 and 6 bits, 17.7 GB) stores its scales, biases and unquantized weights as F16 and F32;
   TensorFold 1.3.8 rejects them (`expected bf16`). A copy with those tensors cast to BF16 loads and
@@ -924,7 +954,11 @@ llama.cpp for comparison: 2 loops 197/282/397 at 2/4/8 and 832 at 16; 4 loops 11
 - Release 1.3.8 (`ashhart/TensorFold`) is a single binary with per-model kernel packages and builds
   for sm_80, sm_86, sm_120 and sm_121. It detects the 3090 and reports 22.6 GiB available for
   weights. NVFP4 and FP8 weights are decoded to BF16 on this card.
-- It serves Qwen3.8-27B (MLX 4-bit, NVFP4 or EXL3, with a DFlash2 drafter or the MTP head); its
+- It serves Qwen3.8-27B (MLX 4-bit, NVFP4 or EXL3) with the DFlash2 drafter only. Its Qwen MTP head
+  code is for the Qwen MoE checkpoints (`TensorFold/Qwen3.6-35B-A3B-MLX-4bit-MTP` ships the head as
+  `mtp-4bit.safetensors`): the 27B's own head grafted onto the MLX checkpoint (BF16 `mtp.safetensors`,
+  4-bit `mtp-4bit.safetensors`, or in the shard index) loads but is never used (`drafts: copies only`,
+  49 tok/s). Its
   model list has no Inkling 2 Mini or SenseNova Loop, and Dory appears only in its known issues.
 - KV options are BF16 and `--kv-cache fp8`; there is no 4-bit KV.
 - `Honkware/Qwen3.8-27B-OBLITERATED-exl3-4.0bpw` loads as text with the stock DFlash2 drafter
