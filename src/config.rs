@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn example_config_is_valid() {
         let config = Config::from_toml_str(include_str!("../config/example.toml")).unwrap();
-        assert_eq!(config.models[0].id, "sensenova-loop-9b");
+        assert_eq!(config.models[0].id, "qwen3.8-27b-coletti");
     }
 
     const VALID: &str = r#"

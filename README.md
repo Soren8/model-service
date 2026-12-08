@@ -66,6 +66,60 @@ AWQ or NVFP4 4-bit for safetensors, and a 4-bit KV cache where the engine has
 one. It is the sweet spot between speed, VRAM and quality, so add a model at
 4 bits first and use a larger quant only when there is a measured reason to.
 
+### Qwen3.8-27B Coletti uncensored (`qwen3.8-27b-coletti`)
+
+The default model: first in `config/example.toml`, and it answers to `local`
+and `local-model` as well. Engine `vllm` is the unpatched vLLM tree of the
+[`vllm-qwen4`](#vllm-for-qwen4-on-two-rtx-3090s-vllm-qwen4) build, without its
+overlays or KV patches, so it needs `ENGINE_VLLM_QWEN4=on` and both GPUs
+(`MODEL_SERVICE_GPU=0,1`), the defaults in `.env.example`.
+
+Tensor parallel over both cards, FP8 KV, two requests of up to 131,072 tokens.
+Reasoning effort is `medium` unless a request sends `chat_template_kwargs:
+{"reasoning_effort": "xhigh"|"medium"|"low"}`. Vision and tool calls work with
+the drafter on.
+
+Weights are `leminkozey/Qwen3.8-27B-Uncensored-W4A16-AutoRound` (AutoRound
+W4A16, group 128, 22.1 GB). Its embedding and LM head are packed 4-bit, which
+this vLLM cannot load (`There is no module or parameter named
+'embed_tokens.weight_packed'`). The repository keeps the BF16 originals
+(`model-00006-of-00007.safetensors.bak_embed`,
+`model-00007-of-00007.safetensors.bak`) and the pre-quantization
+`config.json.bak-quant` and `model.safetensors.index.json.bak-quant`. The entry
+serves `$HF_CACHE_DIR/local/qwen38-27b-coletti-w4a16/`, a folder of relative
+symlinks into that repository's snapshot, built by hand:
+
+- `model-00001-of-00007.safetensors` to `model-00005-of-00007.safetensors` and
+  `model_extra_tensors.safetensors`: linked unchanged;
+- `config.json` -> `config.json.bak-quant`;
+- `embed-bf16.safetensors` -> `model-00006-of-00007.safetensors.bak_embed`;
+- `lm_head-bf16.safetensors` -> `model-00007-of-00007.safetensors.bak`;
+- every non-weight file (tokenizer, chat template, processor and generation
+  config, `quantization_config.json`): linked unchanged;
+- `norm.safetensors`, a real file: the one tensor
+  `model.language_model.norm.weight` copied out of shard 6, whose other content
+  is the packed embedding;
+- `model.safetensors.index.json`, a real file: the repository's index with the
+  packed embedding and LM head keys dropped and
+  `model.language_model.embed_tokens.weight`, `lm_head.weight` and
+  `model.language_model.norm.weight` mapped to the three files above.
+
+The drafter is `z-lab/Qwen3.8-27B-DFlash2` at 7 drafts, from the Hugging Face
+cache. It was trained on stock Qwen3.8-27B; no drafter trained on Coletti's
+model exists (`wyattearp/Qwen3.8-27B-DFlash2` is byte-identical to z-lab's).
+
+Measured on two RTX 3090s, one request, generation on a cached prompt and cold
+prompt reading:
+
+| Filled context | 2K | 31K | 75K | 126K |
+|---|---|---|---|---|
+| DFlash2 (tok/s) | 153.8 | 108.2 | 101.1 | 93.1 |
+| No drafter (tok/s) | 69.1 | 65.7 | 61.6 | 57.3 |
+| Prompt reading (tok/s) | ~1,700 | ~1,580 | ~1,370 | ~1,150 |
+
+Aider polyglot (225 exercises, whole edit format, 2 tries, effort medium):
+148/225 (65.8%). Details in [docs/benchmarks.md](docs/benchmarks.md).
+
 ### Qwen4 35B-A3B (`qwen4-35b-a3b`)
 
 Runs the `UD-IQ4_XS` files from `unsloth/Qwen4-35B-A3B-GGUF`: download the
@@ -144,6 +198,9 @@ by digest, and runs it on Python 3.12 with the dependencies pinned in
 - `shmfix/sitecustomize.py`, which keeps vLLM's worker queues and the overlays'
   all-reduce buffer out of `/dev/shm`, so tensor parallel runs within the
   container's `shm_size`.
+
+The build also keeps the vllm package as it was before these changes in
+`/opt/engines/vllm-qwen4/stock/`; engine `vllm` puts it first on `PYTHONPATH`.
 
 The engine's models are read from the Hugging Face cache, mounted read-only at
 `/hf` from `HF_CACHE_DIR` (default `~/.cache/huggingface`).

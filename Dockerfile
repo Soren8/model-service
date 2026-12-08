@@ -217,6 +217,9 @@ RUN token=$(curl -fsSL "https://auth.docker.io/token?service=registry.docker.io&
     && cp -a /tmp/vllm-layer/usr/local/lib/python3.14/dist-packages/. "${VLLM_QWEN4_SITE}/" \
     && find "${VLLM_QWEN4_SITE}/vllm" -name __pycache__ -prune -exec rm -rf {} + \
     && rm -rf /tmp/vllm-layer /tmp/vllm-layer.tar.gz
+# Unpatched vllm package for engine `vllm`, which puts it first on PYTHONPATH.
+RUN mkdir -p /opt/engines/vllm-qwen4/stock \
+    && cp -a "${VLLM_QWEN4_SITE}/vllm" /opt/engines/vllm-qwen4/stock/vllm
 COPY engines/vllm-qwen4/ /tmp/vllm-qwen4/
 RUN git init /src/overlays \
     && git -C /src/overlays remote add origin "${QWEN4_OVERLAYS_REPO}" \

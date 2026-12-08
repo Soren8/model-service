@@ -6,7 +6,7 @@ services:
         ENGINE_LLAMACPP_SENSENOVA_LOOP: ${ENGINE_LLAMACPP_SENSENOVA_LOOP:-off}
         ENGINE_LIGHTLLM_SENSENOVA_LOOP: ${ENGINE_LIGHTLLM_SENSENOVA_LOOP:-off}
         ENGINE_TENSORFOLD: ${ENGINE_TENSORFOLD:-off}
-        ENGINE_VLLM_QWEN4: ${ENGINE_VLLM_QWEN4:-off}
+        ENGINE_VLLM_QWEN4: ${ENGINE_VLLM_QWEN4:-on}
     image: model-service:local
     deploy:
       resources:

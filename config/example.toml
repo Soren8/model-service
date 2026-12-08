@@ -7,6 +7,54 @@ load_timeout_secs = 300
 # VRAM the service may fill. Leave room for whatever else uses the GPU.
 vram_budget_mib = 23000
 
+# Two RTX 3090s: MODEL_SERVICE_GPU=0,1 and ENGINE_VLLM_QWEN4=on in .env. The
+# vllm-qwen4 build's unpatched vLLM tree, without its Qwen4 overlays.
+[engines.vllm]
+command = ["/opt/engines/vllm-qwen4/venv/bin/python", "-m", "vllm.entrypoints.cli.main", "serve"]
+
+[engines.vllm.env]
+PATH = "/opt/engines/vllm-qwen4/venv/bin:/opt/engines/vllm-qwen4/cuda13-home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+LD_LIBRARY_PATH = "/opt/engines/vllm-qwen4/cuda13-home/lib64:/usr/local/nvidia/lib:/usr/local/nvidia/lib64"
+CPATH = "/opt/engines/vllm-qwen4/python/cpython-3.12.16-linux-x86_64-gnu/include/python3.12"
+CUDA_HOME = "/opt/engines/vllm-qwen4/cuda13-home"
+PYTHONPATH = "/opt/engines/vllm-qwen4/stock:/opt/engines/vllm-qwen4/shmfix"
+VLLM_NCCL_SO_PATH = "/opt/engines/vllm-qwen4/venv/lib/python3.12/site-packages/nvidia/nccl/lib/libnccl.so.2"
+FLASHINFER_WORKSPACE_BASE = "/opt/engines/vllm-qwen4/cache"
+FLASHINFER_CUDA_ARCH_LIST = "8.6"
+HF_HUB_OFFLINE = "1"
+VLLM_NO_USAGE_STATS = "1"
+DO_NOT_TRACK = "1"
+VLLM_USE_FLASHINFER_SAMPLER = "0"
+VLLM_MQ_MAX_CHUNK_BYTES_MB = "1"
+NCCL_P2P_DISABLE = "1"
+NCCL_CUMEM_ENABLE = "1"
+NCCL_CUMEM_HOST_ENABLE = "1"
+
+[[models]]
+id = "qwen3.8-27b-coletti"
+engine = "vllm"
+# Tensor parallel over both GPUs; the whole budget is declared so that no other
+# model is admitted beside it. Two requests of up to 131K share the KV pool:
+# 304,684 tokens measured with the vision tower on the stock 27B, 370,220 on
+# this build.
+vram_mib = 23000
+aliases = ["local", "local-model"]
+args = [
+    "/hf/local/qwen38-27b-coletti-w4a16",
+    "--served-model-name", "qwen3.8-27b-coletti", "local", "local-model",
+    "--max-model-len", "131072",
+    "--max-num-seqs", "2",
+    "--gpu-memory-utilization", "0.93",
+    "--kv-cache-dtype", "fp8",
+    "--tensor-parallel-size", "2",
+    "--disable-custom-all-reduce",
+    "--reasoning-parser", "qwen3",
+    "--enable-auto-tool-choice",
+    "--tool-call-parser", "qwen3_coder",
+    "--default-chat-template-kwargs", '{"reasoning_effort":"medium"}',
+    "--speculative-config", '{"model":"/hf/hub/models--z-lab--Qwen3.8-27B-DFlash2/snapshots/50307d4c4cde6860d4eee73e2547cd786fe8e8a4","method":"dflash","num_speculative_tokens":7}',
+]
+
 [engines.llamacpp-sensenova-loop]
 command = ["/opt/engines/llamacpp-sensenova-loop/bin/llama-server"]
 env = { LD_LIBRARY_PATH = "/opt/engines/llamacpp-sensenova-loop/lib" }
@@ -177,10 +225,9 @@ engine = "vllm-qwen4"
 # KV pool 1,252,459 tokens with the vision tower loaded (4.5-bit main KV, FP8
 # indexer keys, fp16 GDN state), shared by the 4 requests.
 vram_mib = 23000
-aliases = ["local", "local-model"]
 args = [
     "/hf/hub/models--local--Qwen4-35B-A3B-W4A16-Jaython-Heretic/snapshots/transplant-1",
-    "--served-model-name", "qwen4-35b-a3b-jaython-heretic", "local", "local-model",
+    "--served-model-name", "qwen4-35b-a3b-jaython-heretic",
     "--trust-remote-code",
     "--engram-config.disk_offload", "true",
     "--dtype", "bfloat16",
