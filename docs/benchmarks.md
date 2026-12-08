@@ -231,6 +231,26 @@ second pass, prefill from the first. Raw rows are in
 
   ![Qwen3.8-27B Coletti against stock on vLLM](data/qwen38-27b-coletti-vllm.png)
 
+  Parallel requests on the same setup with `--max-num-seqs 4` (KV pool 333,428 tokens with the vision
+  tower on), generation per request in tok/s, mean of three prompts (prose, code, JSON):
+
+  | Context per request | 2K | 31K | 62K | 78K | 89K | 126K |
+  |---|---|---|---|---|---|---|
+  | 1 request | 158 | 138 | 113 | | 106 | 98 |
+  | 2 parallel (each / total) | 112 / 224 | 87 / 175 | 69 / 138 | | 68 / 136 | 62 / 124 |
+  | 4 parallel (each / total) | 90 / 359 | 50 / 200 | 45 / 180 | 72 / 286 | does not fit | does not fit |
+
+  - Two requests keep 62 tok/s or more each up to 126K. Four give the most total throughput, but
+    about 45 to 50 tok/s each from 31K, and the last of four 62K prompts waits 191 s for its first
+    token (prompt reading is shared: about 1,300 to 1,600 tok/s in total at any count).
+  - 4 x 78K measured faster per request than 4 x 62K in all three repeats; not explained.
+  - Prompt seeds before this run were shared between the 1- and 2-request points, so the first
+    2-request fills reused a cached prefix; those fills (over 2,000 tok/s) are left out, and the 4-request
+    31K and 62K points were re-measured with seeds that include the request count. A 4 x 89K cached pass
+    does not fit the pool and re-reads its prompts; it is left out.
+
+  ![Coletti default stack, parallel requests](data/qwen38-27b-coletti-concurrency.png)
+
 - Qwen3.8-27B on TensorFold with its DFlash2 drafter is 2 to 3 times faster than on llama.cpp for
   one request (123 against 43 tok/s short, 77 against 29 at 73K), but the weights, drafter and FP8
   KV leave room for a single 131K context on 24 GB. With `--parallel` 2 or 4 at these context sizes
