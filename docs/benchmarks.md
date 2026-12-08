@@ -209,6 +209,28 @@ second pass, prefill from the first. Raw rows are in
 
   ![Qwen3.8-27B Coletti against stock](data/qwen38-27b-coletti-tensorfold.png)
 
+- Coletti's uncensored Qwen3.8-27B on vLLM over two cards uses `leminkozey/Qwen3.8-27B-Uncensored-W4A16-AutoRound`
+  (AutoRound W4A16, group 128, 22.1 GB). Its embedding and LM head are packed 4-bit, which vLLM
+  `f247de72b` cannot load (`no parameter named 'embed_tokens.weight_packed'`); the repository keeps
+  the BF16 originals and the pre-quantization config as `.bak` files, so a folder of links serves the
+  4-bit linear layers with those BF16 tensors (the layout cyankiwi's stock build uses). Same flags as
+  stock: FP8 KV, z-lab DFlash2 at 7 drafts, 131K window; KV pool 370,220 tokens.
+
+  | Generation, one stream (tok/s) | 2K | 31K | 75K | 126K |
+  |---|---|---|---|---|
+  | Coletti, no drafter | 69.1 | 65.7 | 61.6 | 57.3 |
+  | Coletti, DFlash2 | 153.8 | 108.2 | 101.1 | 93.1 |
+  | Stock (cyankiwi), DFlash2 | 123.1 | 115.2 | 107.4 | 97.6 |
+
+  - Without a drafter Coletti's build matches stock. With DFlash2 it trails stock by 5 to 6% from
+    31K (mean accepted length 2.97 against 3.71), the stock-trained drafter agreeing a little less
+    often with the uncensored model. One prompt per point.
+  - Prompt reading is level with stock: about 1,700 / 1,580 / 1,370 / 1,150 tok/s.
+  - No DFlash2 drafter trained on Coletti's model exists: `wyattearp/Qwen3.8-27B-DFlash2` lists it as
+    a base model but its weights are byte-identical to z-lab's (same SHA-256).
+
+  ![Qwen3.8-27B Coletti against stock on vLLM](data/qwen38-27b-coletti-vllm.png)
+
 - Qwen3.8-27B on TensorFold with its DFlash2 drafter is 2 to 3 times faster than on llama.cpp for
   one request (123 against 43 tok/s short, 77 against 29 at 73K), but the weights, drafter and FP8
   KV leave room for a single 131K context on 24 GB. With `--parallel` 2 or 4 at these context sizes
@@ -733,6 +755,7 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
 | The same with the looped adapter, 2 passes, Go and Rust only (69 exercises) | 21/69 | 42/69 | 100% | Go 21/39, Rust 21/30 |
 | Qwen3.8-27B MLX 4-bit, TensorFold 1.3.8, one instance per RTX 3090, DFlash2 drafter, FP8 KV, 80K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread per instance | 55/225 (24.4%) | 148/225 (65.8%) | 99.6% | C++ 13/26, Go 30/39, Java 23/47, JavaScript 38/49, Python 25/34, Rust 19/30 |
 | Qwen3.8-27B Coletti uncensored (`albinwoo/Qwen3.8-27B-Uncensored-oQ4e-fp16` cast to BF16), TensorFold 1.3.8, one instance per RTX 3090, DFlash2 drafter, FP8 KV, 70K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread per instance | 54/225 (24.0%) | 151/225 (67.1%) | 100% | C++ 16/26, Go 26/39, Java 28/47, JavaScript 35/49, Python 26/34, Rust 20/30 |
+| Qwen3.8-27B Coletti uncensored (`leminkozey/Qwen3.8-27B-Uncensored-W4A16-AutoRound`, BF16 embedding and head), vLLM `f247de72b` on two RTX 3090s, z-lab DFlash2 at 7 drafts, FP8 KV, 131K window, reasoning effort medium, 32,768-token output cap, 2 threads | 53/225 (23.6%) | 148/225 (65.8%) | 100% | C++ 15/26, Go 26/39, Java 28/47, JavaScript 35/49, Python 25/34, Rust 19/30 |
 | Qwen3.8-27B OBLITERATED (`Honkware/Qwen3.8-27B-OBLITERATED-exl3-4.0bpw`, language model unchanged, stock chat template), TensorFold 1.3.8 on one RTX 3090, DFlash2 drafter, FP8 KV, 80K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread | 12/225 (5.3%) | 56/225 (24.9%) | 98.2% | C++ 8/26, Go 11/39, Java 5/47, JavaScript 18/49, Python 9/34, Rust 5/30 |
 
 ![Qwen4-35B-A3B by language](data/qwen4-aider-polyglot.png)
@@ -748,6 +771,12 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
   responses, 2 test timeouts, no replies cut at the window; 2.05M prompt and 1.30M completion
   tokens; mean 52 s per exercise. The first 18 exercises ran with the drafter dropped on one card
   (see the speed section); the run was then continued with `--cont` and the drafter on both.
+- Coletti's build on vLLM (leminkozey AutoRound) scores 148, level with its MLX copy on TensorFold
+  (151) and with stock (148). It disagrees with the MLX copy on 41 exercises (19 against 22) and
+  with stock on 44 (22 each way), so the three are within one run's noise. No malformed responses,
+  1 test timeout, no replies cut at the window; 3.12M prompt and 1.30M completion tokens; mean 60 s
+  per exercise at 2 threads. The server was restarted once at 156 exercises and the run continued
+  with `--cont`.
 
 - Qwen4: 13 malformed responses in 11 exercises, no test timeouts, no exhausted context windows;
   2.32M prompt and 4.08M completion tokens; mean 154 s per exercise. The run stopped after 71
