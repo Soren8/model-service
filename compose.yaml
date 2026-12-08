@@ -6,6 +6,7 @@ services:
         ENGINE_LLAMACPP_SENSENOVA_LOOP: ${ENGINE_LLAMACPP_SENSENOVA_LOOP:-off}
         ENGINE_LIGHTLLM_SENSENOVA_LOOP: ${ENGINE_LIGHTLLM_SENSENOVA_LOOP:-off}
         ENGINE_TENSORFOLD: ${ENGINE_TENSORFOLD:-off}
+        ENGINE_VLLM_QWEN4: ${ENGINE_VLLM_QWEN4:-on}
     image: model-service:local
     deploy:
       resources:
@@ -22,3 +23,4 @@ services:
     volumes:
       - ./config/config.toml:/etc/model-service/config.toml:ro
       - ${MODEL_DIR:?set MODEL_DIR to the directory holding your model files}:/models:ro
+      - ${HF_CACHE_DIR:-~/.cache/huggingface}:/hf:ro

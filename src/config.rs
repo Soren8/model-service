@@ -77,6 +77,13 @@ pub struct ModelConfig {
     pub args: Vec<String>,
     pub vram_mib: u64,
     pub idle_unload_secs: Option<u64>,
+    /// Other names requests may use for this model. The request body reaches
+    /// the engine unchanged, so the engine must accept them too.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Set on top of the engine's `env`.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -137,6 +144,21 @@ impl Config {
             if !ids.insert(model.id.as_str()) {
                 return Err(format!("models: duplicate id {:?}", model.id));
             }
+        }
+        for model in &self.models {
+            for alias in &model.aliases {
+                if alias.is_empty() {
+                    return Err(format!("model {:?}: alias must not be empty", model.id));
+                }
+                if !ids.insert(alias.as_str()) {
+                    return Err(format!(
+                        "model {:?}: alias {alias:?} is already an id or alias",
+                        model.id
+                    ));
+                }
+            }
+        }
+        for model in &self.models {
             if !self.engines.contains_key(&model.engine) {
                 return Err(format!(
                     "model {:?} references unknown engine {:?}",
@@ -167,7 +189,7 @@ mod tests {
     #[test]
     fn example_config_is_valid() {
         let config = Config::from_toml_str(include_str!("../config/example.toml")).unwrap();
-        assert_eq!(config.models[0].id, "sensenova-loop-9b");
+        assert_eq!(config.models[0].id, "qwen3.8-27b-coletti");
     }
 
     const VALID: &str = r#"
@@ -245,6 +267,34 @@ idle_unload_secs = 0
     fn duplicate_ids_are_rejected() {
         let msg = invalid(&VALID.replace("id = \"b\"", "id = \"a\""));
         assert!(msg.contains("duplicate id \"a\""), "{msg}");
+    }
+
+    #[test]
+    fn aliases_and_model_env_are_parsed() {
+        let text = VALID.replace(
+            "idle_unload_secs = 0",
+            "aliases = [\"local\", \"local-model\"]\nenv = { PASSES = \"3\" }",
+        );
+        let config = Config::from_toml_str(&text).unwrap();
+        assert!(config.models[0].aliases.is_empty());
+        assert!(config.models[0].env.is_empty());
+        assert_eq!(config.models[1].aliases, ["local", "local-model"]);
+        assert_eq!(config.models[1].env["PASSES"], "3");
+    }
+
+    #[test]
+    fn clashing_aliases_are_rejected() {
+        for aliases in ["[\"a\"]", "[\"b\"]", "[\"x\", \"x\"]", "[\"\"]"] {
+            let text = VALID.replace("idle_unload_secs = 0", &format!("aliases = {aliases}"));
+            let msg = invalid(&text);
+            assert!(msg.contains("alias"), "{aliases}: {msg}");
+        }
+        let text = VALID.replace(
+            "args = [\"--model\", \"/models/a.gguf\"]",
+            "aliases = [\"x\"]",
+        );
+        let text = text.replace("idle_unload_secs = 0", "aliases = [\"x\"]");
+        assert!(invalid(&text).contains("alias \"x\""));
     }
 
     #[test]

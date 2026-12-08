@@ -144,7 +144,11 @@ impl Manager {
     }
 
     pub(crate) fn model_index(&self, id: &str) -> Option<usize> {
-        self.inner.config.models.iter().position(|m| m.id == id)
+        self.inner
+            .config
+            .models
+            .iter()
+            .position(|m| m.id == id || m.aliases.iter().any(|a| a == id))
     }
 
     pub(crate) async fn acquire(&self, idx: usize) -> Result<Lease, AcquireError> {
@@ -274,6 +278,7 @@ impl Manager {
                     .map(|a| a.replace("{port}", &port_arg)),
             )
             .envs(&engine.env)
+            .envs(&model.env)
             .stdin(Stdio::null())
             .process_group(0)
             .kill_on_drop(true);

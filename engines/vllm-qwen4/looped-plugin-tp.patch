@@ -1,0 +1,44 @@
+diff --git a/vllm_looped_qwen38/vllm_looped_qwen38/__init__.py b/vllm_looped_qwen38/vllm_looped_qwen38/__init__.py
+index 892fc8f..837dee7 100644
+--- a/vllm_looped_qwen38/vllm_looped_qwen38/__init__.py
++++ b/vllm_looped_qwen38/vllm_looped_qwen38/__init__.py
+@@ -64,6 +64,13 @@ def register() -> None:
+             "vllm_looped_qwen38.modeling_looped_qwen4_exp:LoopedQwen4MoeForConditionalGeneration",
+         )
+         _register_qwen4_vllm_config_maps()
++        # This vLLM build keys many defaults (no torch.compile, breakable CUDA graphs, QSA and all-reduce paths) on the stock
++        # architecture name, so serve the looped class under that name rather than through --hf-overrides.
++        if os.environ.get("VLLM_LOOPED_REPLACE_STOCK", "0") == "1":
++            ModelRegistry.register_model(
++                "Qwen4MoeForConditionalGeneration",
++                "vllm_looped_qwen38.modeling_looped_qwen4_exp:LoopedQwen4MoeForConditionalGeneration",
++            )
+ 
+ 
+ def _register_qwen4_vllm_config_maps() -> None:
+diff --git a/vllm_looped_qwen38/vllm_looped_qwen38/layers.py b/vllm_looped_qwen38/vllm_looped_qwen38/layers.py
+index 7dd2777..dade5d8 100644
+--- a/vllm_looped_qwen38/vllm_looped_qwen38/layers.py
++++ b/vllm_looped_qwen38/vllm_looped_qwen38/layers.py
+@@ -885,6 +885,8 @@ def fold_lora_pair(
+         return None
+     a = tensors[ka].float()  # (r, in)
+     b = tensors[kb].float()  # (out, r)
++    if not bool(b.abs().max() > 0):  # all-zero B contributes nothing: skip the wrapper (needed under tensor parallel)
++        return None
+     rank = a.shape[0]
+     scale = (lora_alpha / float(rank)) if (rank > 0 and lora_alpha > 0.0) else (1.0 if rank > 0 else 0.0)
+ 
+diff --git a/vllm_looped_qwen38/vllm_looped_qwen38/modeling_looped_qwen4_exp.py b/vllm_looped_qwen38/vllm_looped_qwen38/modeling_looped_qwen4_exp.py
+index b7c5ce3..379306f 100644
+--- a/vllm_looped_qwen38/vllm_looped_qwen38/modeling_looped_qwen4_exp.py
++++ b/vllm_looped_qwen38/vllm_looped_qwen38/modeling_looped_qwen4_exp.py
+@@ -447,8 +447,6 @@ def _build_qwen4_loop_classes(
+         def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
+             check_vllm_loop_compilation_config(vllm_config, model_cls_name)
+             super().__init__(vllm_config=vllm_config, prefix=prefix)
+-            if get_tensor_model_parallel_world_size() != 1:
+-                raise ValueError(f"{model_cls_name} currently requires tensor_parallel_size == 1")
+             if get_pp_group().world_size != 1:
+                 raise ValueError(f"{model_cls_name} currently requires pipeline_parallel_size == 1")
+ 

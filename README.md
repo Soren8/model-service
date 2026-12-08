@@ -29,8 +29,10 @@ Copy `config/example.toml` to `config/config.toml` and `.env.example` to `.env`
 - `[engines.NAME]`: `command`, optional `env`, `listen_args` (default
   `["--host", "127.0.0.1", "--port", "{port}"]`) and `health_path` (default
   `/health`).
-- `[[models]]`: `id`, `engine`, engine `args`, `vram_mib`, and an optional
-  `idle_unload_secs` override (`0` keeps the model loaded).
+- `[[models]]`: `id`, `engine`, engine `args`, `vram_mib`, and optionally
+  `idle_unload_secs` (`0` keeps the model loaded), `aliases` (other names
+  requests may use; the request reaches the engine unchanged, so the engine
+  must accept them as well) and `env` (set on top of the engine's `env`).
 - `[gpu] vram_budget_mib`: models are admitted against this budget using their
   declared `vram_mib`. Idle models are evicted least recently used first; a
   model with requests in flight is never evicted, so a request that needs its
@@ -54,8 +56,8 @@ argument for other GPUs.
 
 The image always contains engine `llamacpp`. The other engines are built only
 when their switch is set to `on` in `.env`: `ENGINE_LLAMACPP_SENSENOVA_LOOP`,
-`ENGINE_LIGHTLLM_SENSENOVA_LOOP` and `ENGINE_TENSORFOLD`. A model whose engine
-was not built fails to load.
+`ENGINE_LIGHTLLM_SENSENOVA_LOOP`, `ENGINE_TENSORFOLD` and `ENGINE_VLLM_QWEN4`. A
+model whose engine was not built fails to load.
 
 ## Models
 
@@ -63,6 +65,60 @@ was not built fails to load.
 AWQ or NVFP4 4-bit for safetensors, and a 4-bit KV cache where the engine has
 one. It is the sweet spot between speed, VRAM and quality, so add a model at
 4 bits first and use a larger quant only when there is a measured reason to.
+
+### Qwen3.8-27B Coletti uncensored (`qwen3.8-27b-coletti`)
+
+The default model: first in `config/example.toml`, and it answers to `local`
+and `local-model` as well. Engine `vllm` is the unpatched vLLM tree of the
+[`vllm-qwen4`](#vllm-for-qwen4-on-two-rtx-3090s-vllm-qwen4) build, without its
+overlays or KV patches, so it needs `ENGINE_VLLM_QWEN4=on` and both GPUs
+(`MODEL_SERVICE_GPU=0,1`), the defaults in `.env.example`.
+
+Tensor parallel over both cards, FP8 KV, two requests of up to 131,072 tokens.
+Reasoning effort is `medium` unless a request sends `chat_template_kwargs:
+{"reasoning_effort": "xhigh"|"medium"|"low"}`. Vision and tool calls work with
+the drafter on.
+
+Weights are `leminkozey/Qwen3.8-27B-Uncensored-W4A16-AutoRound` (AutoRound
+W4A16, group 128, 22.1 GB). Its embedding and LM head are packed 4-bit, which
+this vLLM cannot load (`There is no module or parameter named
+'embed_tokens.weight_packed'`). The repository keeps the BF16 originals
+(`model-00006-of-00007.safetensors.bak_embed`,
+`model-00007-of-00007.safetensors.bak`) and the pre-quantization
+`config.json.bak-quant` and `model.safetensors.index.json.bak-quant`. The entry
+serves `$HF_CACHE_DIR/local/qwen38-27b-coletti-w4a16/`, a folder of relative
+symlinks into that repository's snapshot, built by hand:
+
+- `model-00001-of-00007.safetensors` to `model-00005-of-00007.safetensors` and
+  `model_extra_tensors.safetensors`: linked unchanged;
+- `config.json` -> `config.json.bak-quant`;
+- `embed-bf16.safetensors` -> `model-00006-of-00007.safetensors.bak_embed`;
+- `lm_head-bf16.safetensors` -> `model-00007-of-00007.safetensors.bak`;
+- every non-weight file (tokenizer, chat template, processor and generation
+  config, `quantization_config.json`): linked unchanged;
+- `norm.safetensors`, a real file: the one tensor
+  `model.language_model.norm.weight` copied out of shard 6, whose other content
+  is the packed embedding;
+- `model.safetensors.index.json`, a real file: the repository's index with the
+  packed embedding and LM head keys dropped and
+  `model.language_model.embed_tokens.weight`, `lm_head.weight` and
+  `model.language_model.norm.weight` mapped to the three files above.
+
+The drafter is `z-lab/Qwen3.8-27B-DFlash2` at 7 drafts, from the Hugging Face
+cache. It was trained on stock Qwen3.8-27B; no drafter trained on Coletti's
+model exists (`wyattearp/Qwen3.8-27B-DFlash2` is byte-identical to z-lab's).
+
+Measured on two RTX 3090s, one request, generation on a cached prompt and cold
+prompt reading:
+
+| Filled context | 2K | 31K | 75K | 126K |
+|---|---|---|---|---|
+| DFlash2 (tok/s) | 153.8 | 108.2 | 101.1 | 93.1 |
+| No drafter (tok/s) | 69.1 | 65.7 | 61.6 | 57.3 |
+| Prompt reading (tok/s) | ~1,700 | ~1,580 | ~1,370 | ~1,150 |
+
+Aider polyglot (225 exercises, whole edit format, 2 tries, effort medium):
+148/225 (65.8%). Details in [docs/benchmarks.md](docs/benchmarks.md).
 
 ### Qwen4 35B-A3B (`qwen4-35b-a3b`)
 
@@ -121,6 +177,83 @@ vision tower is EXL3-quantized, which TensorFold does not load: it writes a
 copy with the unquantized `vision_tower.*` tensors of a stock MLX checkpoint in
 place of `model.visual.*`. It links the files it does not rewrite, so copy the
 result with `cp -rL`. `docs/benchmarks.md` has the case it was written for.
+
+### vLLM for Qwen4 on two RTX 3090s (`vllm-qwen4`)
+
+Built with `ENGINE_VLLM_QWEN4=on`; it adds about 10 GB to the image. vLLM
+`0.1.dev26393+gf247de72b` is published only in the `vllm/vllm-openai:qwen4`
+image. The build fetches the one layer of that image holding the vllm package,
+by digest, and runs it on Python 3.12 with the dependencies pinned in
+`engines/vllm-qwen4/requirements.txt` (torch 2.14.0+cu132, NCCL 2.31.2). On top:
+
+- the sm_86 kernel overlays of
+  [lulakien/qwen4-35b-a3b-2x3090](https://github.com/lulakien/qwen4-35b-a3b-2x3090)
+  (`skinny86 hostar_ce hostll draftw8 qsa86 w8dense pov gdn86 hcfuse moefast`,
+  set "d" in `docs/benchmarks.md`; `w8dense` quantizes the dense projections to
+  int8 at load);
+- `kv4.patch` and `kv4-indexer.patch`, which make `--kv-cache-dtype nvfp4` and
+  FP8 indexer keys work on sm_86;
+- the recurrent-depth plugin of
+  [jasontitus/loopedqwen](https://github.com/jasontitus/loopedqwen) with
+  `looped-plugin-tp.patch` (tensor parallel, and the looped class registered
+  under the stock architecture name);
+- `shmfix/sitecustomize.py`, which keeps vLLM's worker queues and the overlays'
+  all-reduce buffer out of `/dev/shm`, so tensor parallel runs within the
+  container's `shm_size`.
+
+The build also keeps the vllm package as it was before these changes in
+`/opt/engines/vllm-qwen4/stock/`; engine `vllm` puts it first on `PYTHONPATH`.
+
+The engine's models are read from the Hugging Face cache, mounted read-only at
+`/hf` from `HF_CACHE_DIR` (default `~/.cache/huggingface`).
+
+The engine needs both GPUs: set `MODEL_SERVICE_GPU=0,1`. Its models declare the
+whole `vram_budget_mib`, because the budget is one number and they fill both
+cards to `--gpu-memory-utilization 0.875` (about 21 and 18 GiB with the desktop
+on GPU 0). With two GPUs passed, the llama.cpp entries also see both and split
+across them unless given `-sm none`.
+
+The FlashInfer kernels for the 4-bit KV cache and the all-reduce extension are
+compiled during the image build. Triton kernels compile on the first load and
+during the first requests, into the container's own filesystem, so they are
+kept across restarts but not when the container is recreated. Outside the
+service, loads took 70 to 100 seconds with warm caches and up to about 170
+seconds on a first start, within the default `load_timeout_secs` of 300.
+
+#### Qwen4 35B-A3B Jaython Heretic (`qwen4-35b-a3b-jaython-heretic`)
+
+Read from the Hugging Face cache at
+`hub/models--local--Qwen4-35B-A3B-W4A16-Jaython-Heretic/snapshots/transplant-1/`.
+It is not a hub repository: it is the stock
+`Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` checkpoint with the 52 BF16 tensors
+listed in `heretic_patch_manifest.json` of
+`Jaython/Qwen4-35B-A3B-FP8-Uncensored` (Heretic ARA, trial 100) copied in, which
+rewrites five shards.
+
+No looping, vision tower on, MTP with 2 drafts, 4-bit main KV (`nvfp4`), FP8
+indexer keys and an fp16 GDN state. 4 requests of up to 200,000 tokens share a
+KV pool of 1,252,459 tokens.
+
+#### Qwen4 35B-A3B looped (`qwen4-35b-a3b-looped`)
+
+Read from the Hugging Face cache: `Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE` and,
+from `sliderforthewin/Looped-Qwen4-35B-A3B`, `ckpt_best_alesha_v3.safetensors`
+with its `.json`. The entry names their snapshot directories, so a newer
+revision needs its path updated.
+
+The adapter re-runs layers 12 to 27 for 3 passes per token; the entry's `env`
+turns the plugin on, which is otherwise installed but inactive. Otherwise the
+arguments of the entry above. Each pass keeps its own KV, so the pool is
+smaller: 678,688 tokens text only (`--language-model-only`), where 4 requests
+run at 357 to 474 tok/s in total, and about 595,000 with the vision tower.
+`VLLM_LOOPED_NUM_PASSES = "2"` is faster and holds more context.
+
+#### Limits
+
+- sm_86 only, and tested only on two RTX 3090s without NVLink: the overlays and
+  the 4-bit KV patches target that pair.
+- Output quality with the 4-bit KV cache was measured only on a partial Aider
+  polyglot run.
 
 ### SenseNova Loop 9B (`sensenova-loop-9b`)
 
