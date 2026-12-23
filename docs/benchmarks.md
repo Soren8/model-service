@@ -393,6 +393,310 @@ aborts with "MTP block missing". CSV setups `qwen4-35b-oblit-q4km-llamacpp-*`,
   fails at startup at both 60K and 32K `--max-model-len`: after 17.4 GiB of weights it tries to
   allocate a 12.25 GiB cache in `_init_minimal_kv_cache_for_profiling`.
 
+## Muse Glimmer 1.5 30B on one RTX 3090
+
+Measured on GPU 1 on 2026-12-23: one fresh prompt per point (distinct seeds, same prompt text for
+both engines, no prefix-cache hits), 384 generated tokens, temperature 0, reasoning effort
+`xhigh`. Both engines have vision enabled. Prefill is prompt tokens over time to first streamed
+token; decode is (completion tokens - 1) over the span from first to last streamed token. This is
+not the cached second-pass method in [Method](#method); raw rows are in
+[data/muse-glimmer-15-context-sweep.csv](data/muse-glimmer-15-context-sweep.csv).
+
+![Muse Glimmer 1.5 filled-context speed](data/muse-glimmer-15-context-sweep.png)
+
+Each cell is prefill / decode, tok/s.
+
+| Filled context (tokens) | llama.cpp DFlash-2 | llama.cpp no drafter | vLLM DFlash-2 | vLLM no drafter |
+|---|---:|---:|---:|---:|
+| 4,269 | 1,349 / 62.9 | 1,395 / 41.5 | 1,325 / 143.6 | 1,319 / 42.7 |
+| 16,560 | 1,440 / 56.1 | 1,455 / 35.8 | 1,321 / 97.7 | 1,317 / 41.9 |
+| 32,945 | 1,380 / 57.2 | 1,403 / 30.0 | 1,273 / 71.8 | 1,275 / 41.3 |
+| 65,712 | 1,281 / 53.9 | 1,303 / 24.7 | 1,172 / 56.6 | 1,186 / 40.3 |
+| 120,172 | 1,145 / 49.5 | 1,160 / 17.3 | 1,047 / 38.6 | 1,067 / 34.0 |
+
+- **llama.cpp, OBLITERATUS uncensored:** `OBLITERATUS/Muse-Glimmer-1.5-30B-OBLITERATED`
+  Q4_K_M (16.1 GiB, imatrix with Q6_K head and embeddings) + Meta's INT4 DFlash2 assistant
+  (`1.9 GB`) + Meta's official INT4 vision projector (`1.7 GB`), llama.cpp `b13641`
+  (`e2bf721db`), 131,072-token window, q4_1 K/V, `-fa on`, one slot. VRAM is 21,944 MiB with the
+  drafter and 19,730 MiB without it. This is the largest OBLITERATUS GGUF that fits with vision
+  and the drafter on 24 GB; its Q8_0 (27.6 GB) and BF16 (55.5 GB) do not. The OBLITERATUS release
+  card reports 0/1,000 hard refusals (98.9% compliance), 98% JailbreakBench compliance,
+  GPQA-Diamond 60% and WMDP-Cyber 47% for the release, with vision and tool calling intact; those
+  headline figures are for the BF16 release, not a Q4_K_M-specific evaluation.
+- OBLITERATUS's BF16 vision projector (3.59 GiB) was tried first. At 131K it left no room for a
+  260 MiB DFlash target buffer, which fell back to host copies. Meta's INT4 projector kept
+  everything in VRAM and passed a live image test (correctly described a multi-panel chart).
+- DFlash2 acceptance against the OBLITERATED target was only 7.8% to 9.0% over the sweep (mean
+  accepted length 2.1 to 2.3). Without a drafter, llama.cpp decode falls steeply with depth
+  (41.5 to 17.3 tok/s); with DFlash2 it holds 49.5 tok/s at 120K.
+- **vLLM, Meta stock (not uncensored):** vLLM `0.36.0rc1.dev648+g1d6fc7f9a`,
+  `meta-models/Muse-Glimmer-1.5-30B-NVFP4` + `Muse-Glimmer-1.5-30B-NVFP4-assistant`,
+  `HummingNvFp4` W4A16 on sm_86, BF16 KV, `--max-model-len 131072`, one sequence,
+  `--max-num-batched-tokens 2048`. Vision + drafter fit after CPU-offloading the vision stack:
+  `--cpu-offload-gb 3 --cpu-offload-params vision_encoder vision_adapter vision_projection
+  --limit-mm-per-prompt '{"image":4,"video":0}'`. The runtime parameter prefix is
+  `vision_encoder.*` even though the checkpoint calls it `vision_tower.*`; this offloads 1.61 GiB
+  and model load drops to 16.81 GiB. Image input passed a live test; video is disabled because its
+  startup profile stalled with the offloaded encoder. Text requests do not touch the offloaded
+  weights, so vLLM DFlash numbers match the earlier text-only configuration.
+- KV cache was kept at BF16. Dropping it to 8-bit failed on this card: `fp8` selected FlashInfer
+  and the DFlash context-KV Triton kernel failed with `type fp8e4nv not supported in this
+  architecture`; `fp8_e5m2` was rejected with `fp8_e5m2 kv-cache is not supported with fp8
+  checkpoints`. The vision CPU offload supplied the needed headroom instead.
+- Findings: with DFlash2, vLLM is 2.3× faster at 4K (143.6 against 62.9 tok/s) and ahead through
+  33K, level at 66K, and slower at 120K (38.6 against 49.5). Without a drafter, vLLM is level at 4K
+  and substantially faster at depth (34.0 against 17.3 at 120K). DFlash2's gain runs opposite
+  ways with depth: vLLM 3.4× at 4K falling to 1.1× at 120K; llama.cpp 1.5× at 4K rising to 2.9×
+  at 120K. llama.cpp prefill is 5% to 11% faster at every point, and a drafter changes prefill
+  only slightly.
+
+### FP8 KV and PR #75863 long-context fixes
+
+Same prompt method and settings as above. Raw rows are in
+[data/muse-glimmer-15-vllm-long-context.csv](data/muse-glimmer-15-vllm-long-context.csv).
+Each cell is prefill / decode, tok/s; all vLLM runs use DFlash-2 and CPU-offloaded vision.
+
+![Muse Glimmer vLLM long-context fixes](data/muse-glimmer-15-vllm-long-context.png)
+
+| Filled context (tokens) | vLLM BF16 baseline | vLLM FP8 e5m2 | vLLM BF16 + PR #75863 |
+|---|---:|---:|---:|
+| 4,269 | 1,325 / 143.6 | 1,304 / 139.7 | 1,326 / 165.6 |
+| 16,560 | 1,321 / 97.7 | 1,305 / 134.4 | 1,324 / 164.1 |
+| 32,945 | 1,273 / 71.8 | 1,259 / 131.7 | 1,278 / 137.6 |
+| 65,712 | 1,172 / 56.6 | 1,170 / 105.6 | 1,175 / 117.3 |
+| 120,172 | 1,047 / 38.6 | 1,051 / 88.6 | 1,051 / 106.1 |
+
+- **FP8 KV:** `fp8_e4m3` cannot run on sm86 here: the DFlash context-KV Triton kernel rejects
+  `fp8e4nv`. `fp8_e5m2` is the Ampere-supported FP8 form, but vLLM's attention guard rejects it
+  for checkpoints carrying FP8 tensors even when the language weights are weight-only NVFP4 and
+  have no calibrated FP8 KV scales. Allowing `fp8_e5m2` there and running it with FlashInfer
+  (`--kv-cache-dtype fp8_e5m2 --attention-backend FLASHINFER`, unit KV scales) works: target and
+  DFlash draft both select `FLASHINFER [kv_cache=fp8_e5m2]`, and text chat works. `TRITON_ATTN`
+  refuses FP8 KV on sm86 outright. FP8 image input OOMed at 0.95 utilization (285 MiB free,
+  314 MiB needed), so vision needs a lower utilization. FP8 raises vLLM decode at 120K from 38.6
+  to 88.6 tok/s (2.3×), but prefill is unchanged.
+- **PR #75863:** vLLM's FlashAttention-2 path stops GQA head packing and Split-KV for
+  sliding-window layers and multi-token verify steps; PR #75863 replaces that with a
+  deterministic GQA-packed Triton Split-KV kernel. I applied its `sm120_swa_splitkv.py` and
+  `flash_attn.py` hook to the nightly wheel and extended the dispatch check from SM120 to SM86
+  (family 86); the PR's own tests are SM120-only. It lifts decode at 120K from 38.6 to 106.1
+  tok/s (2.75×), and at 16.6K from 97.7 to 164.1 tok/s, with prefill unchanged. BF16 + PR
+  beats FP8 e5m2 at every point (106.1 against 88.6 at 120K) and avoids e5m2's coarser mantissa.
+  The PR Split-KV path is for non-quantized KV; FP8 continues to use FlashInfer's own path.
+- This matches the public long-context reports: vLLM PR #75863 measured 9.55 → 104.38 tok/s at
+  901K on SM120 NVFP4, and vLLM issue #54691 describes DFlash becoming a net loss when verify and
+  draft attention rescan long KV. llama.cpp issue #35260's acceptance cliff was specific to
+  prompts that echo text older than the draft's 2048-token window, not general workloads.
+
+### Uncensored checkpoints on vLLM and TensorFold
+
+Same prompt method/settings, seed 4400; full data in
+[data/muse-glimmer-15-uncensored-tensorfold.csv](data/muse-glimmer-15-uncensored-tensorfold.csv).
+Decode tok/s:
+
+| Setup | 4.3K | 16.6K | 32.9K | 65.7K | 120.2K |
+|---|---:|---:|---:|---:|---:|
+| vLLM, d3vilbug uncensored NVFP4, PR #75863, BF16 KV | 119.3 | 113.7 | 117.8 | 138.5 | 93.0 |
+| vLLM, d3vilbug uncensored NVFP4, FP8 e5m2 K=15 | 95.8 | 90.0 | 90.0 | 84.8 | 94.1 |
+| TensorFold 1.4.9, d3vilbug uncensored NVFP4 | 36.5 | 32.4 | 33.4 | 34.6 | 28.5 |
+| TensorFold 1.4.9, Tdamre INT4-OBLITERATUS (`fractional_q4`) | 93.3 | 84.8 | 81.9 | 67.6 | 49.6 |
+
+![Muse Glimmer 1.5 uncensored on vLLM and TensorFold](data/muse-glimmer-15-uncensored-tensorfold.png)
+
+- **vLLM uncensored:** `d3vilbug/Muse-Glimmer-1.5-30B-Uncensored-NVFP4` (17.4 GB, OpenUncensored
+  edit re-encoded into Meta's ModelOpt NVFP4 layout, vision byte-identical) loads and serves in
+  vLLM. Its BF16 + PR #75863 path remains the fastest uncensored vLLM setup. FP8 e5m2 K=7 with
+  `--block-size 64` improved the FP8 path to 108.3 / 102.2 / 93.0 at 4.3K / 65.7K / 120.2K
+  (vs 95.8 / 84.8 / 94.1 at K=15, default block 16); FP8 is now equal to BF16+PR at 120K and
+  uses half the KV memory, but FlashAttention's PR Split-KV kernel only accepts non-quantized
+  KV, so it cannot yet combine the two. TRITON_ATTN rejects FP8 on sm86.
+- **TensorFold:** 1.4.9 CUDA serves Muse Glimmer with NVFP4 or `fractional_q4` and DFlash-2, but
+  its Muse path is text-only and BF16 KV only. Uncensored NVFP4 loads and runs, but NVFP4 is slow
+  on sm86 (36.5 → 28.5 tok/s decode; prefill 819 → 665 tok/s). Tdamre's
+  `Muse-Glimmer-1.5-30B-INT4-OBLITERATUS` (`fractional_q4`, 14.95 GiB, vision tower intact,
+  published benchmarks: GPQA-Diamond 66%, WMDP-Cyber 48%, 0/50 hard JBB refusals) loads in
+  TensorFold and is much faster there (93.3 → 49.6 tok/s; prefill 996 → 668 tok/s), but vLLM
+  still leads at every depth and vLLM has no `fractional_q4` loader yet.
+- Other vLLM-loadable uncensored candidates found: `Bzzimmy/Muse-Glimmer-1.5-30B-NVFP4-Uncensored`
+  (same 17.4 GB drop-in layout), `Xylolabs/...-Uncensored-NVFP4` (21.45 GB, BF16 vision/embeds),
+  `IteraCompute/...-Uncensored-NVFP4` (21.77 GiB `compressed-tensors`), and
+  `felledsequoia/...-Uncensored-W4A16` (21 GB GPTQ, published 2×3090 recipe). The last three are
+  too large to fit alongside vision+drafter on one 24 GB card without offload.
+
+#### Current best vLLM stack: FP8 e5m2 + Split-KV
+
+- `d3vilbug/Muse-Glimmer-1.5-30B-Uncensored-NVFP4` with FlashInfer, `--kv-cache-dtype
+  fp8_e5m2`, `--attention-backend FLASHINFER`, `--block-size 128`, DFlash-2 `K=7`,
+  `--gpu-memory-utilization 0.92`, `--max-model-len 524288`, vision CPU-offloaded
+  (`vision_encoder vision_adapter vision_projection`, 1.61 GiB), `--max-num-seqs 1`,
+  `--max-num-batched-tokens 2048`.
+- The PR #75863 Split-KV kernel was extended to dequantize FP8 e5m2 KV to BF16
+  (`KV_FP8`, `K_SCALE`, `V_SCALE`) and wired into `FlashInferImpl.forward` for SWA and global
+  verify decode calls (`FIDecode` now carries `block_tables`, `seq_lens`, `qo_indptr`,
+  `q_len_per_req`). FlashInfer remains the prefill and single-token global-decode backend.
+- Decode with FP8 + Split-KV (K=7, block 64 full sweep): **109.2 / 104.3 / 101.1 / 99.3 / 98.2**
+  tok/s at 4.3K / 16.6K / 32.9K / 65.7K / 120.2K; block 128 measured **108.4 / — / — / 109.6 /
+  100.3** at 4.3K / 65.7K / 120.2K. At 200K it decoded **72.2 tok/s** with **911 tok/s** prefill
+  (BF16 + PR at 199K: **56.1 tok/s** decode, **910 tok/s** prefill).
+- Capacity with vision working: **528,301-token KV pool** at `max-model-len 524288` and
+  utilization 0.92; image + `17×23` request passed (`391`) at that setting. At utilization 0.95
+  the FP8 pool grows to 638,068 tokens but image processing OOMs (needs ~314 MiB headroom), so
+  0.92 is the vision-safe limit. BF16 + PR at 0.92 has a 248,167-token pool and 200K max length;
+  it also passed an image request.
+- `--max-num-batched-tokens 4096` raised short decode to 117.9 tok/s but shrank the KV pool to
+  374,186 tokens and measured 68.3 tok/s at 120K; kept at 2048.
+- **Vision on GPU, no CPU offload (latest):** patched `qwen3_dflash.py` so a DFlash drafter does not
+  allocate its temporary 2.51 GiB BF16 `lm_head` before `share_target_lm_head` replaces it. With
+  that fixed, d3vilbug NVFP4 + FP8 e5m2 + Split-KV runs with vision on the GPU (no
+  `--cpu-offload-gb`): model load 18.47 GiB, availability 1.87 GiB KV, `max-model-len 204800`
+  fits with a **247,528-token pool** (max estimated 256,512; 262,144 misses by 0.04 GiB). Image +
+  `17×23` request passes (`391`). Decode: **107.5 / 110.3 / 98.7 tok/s** at 4.3K / 65.7K / 120.2K;
+  at **200K: 66.6 tok/s decode, 913.2 tok/s prefill**. CPU-offloading vision remains the choice
+  for >256K context: it gives a **528,301-token pool at max-model-len 524288** and **72.2 tok/s**
+  at 200K.
+- Graph PNGs updated: `data/muse-glimmer-15-vllm-long-context.png` (adds uncensored FP8+Split-KV
+  to the vLLM baseline/FP8/PR curves) and `data/muse-glimmer-15-uncensored-tensorfold.png` (adds
+  the final FP8+Split-KV curve alongside TensorFold).
+- Stock-vs-uncensored A/B (same prompts seed 4400, DFlash K=7, vision path; vLLM
+  `/metrics` deltas): FP8+Split-KV no-offload: stock **134.1 / 102.8 / 104.8 tok/s** at 4.3K /
+  65.7K / 120.2K with **33.6%** draft acceptance (2.35 accepted/draft, mean length 3.35);
+  uncensored **107.8 / 109.0 / 99.2 tok/s** with **30.0%** acceptance (2.10, length 3.10).
+  BF16+PR with vision offload: stock **175.7 @4.3K / 55.8 @120.2K**, acceptance **36.2%**
+  (2.53, length 3.53); uncensored **118.3 @4.3K / 63.8 @120.2K**, acceptance **28.7%**
+  (2.01, length 3.01). The 120K single-prompt points are noisy; aggregate acceptance shows
+  uncensoring costs 3-7 pp of draft acceptance, while FP8 itself does not lower acceptance.
+- Draft acceptance is task-dependent, not uniformly 30%: same uncensored FP8+Split-KV setup
+  measured **28.6%** (mean length 3.00) on a 300-word prose explanation, **47.8%** (4.35) on a
+  Python code prompt, and **94.6%** (7.62) on a small JSON task; code at `xhigh` 45.8% (4.21),
+  JSON at `xhigh` 67.9% (5.75), prose at `low` 28.6% (3.00). Community measurements show the
+  same pattern: prose 12-14%, code 45-51%, tool calls 57-61%, reasoning 34-38%; 60% is a
+  code/tool expectation, not a prose one.
+- Post-trained drafter search: `incoai/Muse-Glimmer-30B-DFlash2` is trained for Muse Glimmer
+  1.0 (`meta-models/Muse-Glimmer-30B-assistant`). It loads structurally against the 1.5 target
+  but measured **0% draft acceptance** and ~30 tok/s, so it is unusable on 1.5. Other
+  `Muse-Glimmer-1.5-30B-DFlash2` community repos found (`kaisers`, `exa-quants`, `xrath`,
+  `prakharprasad`, etc.) are quantized conversions of Meta's official 1.5 assistant, not
+  retrained drafters. No public post-trained 1.5 DFlash2 drafter found; improving acceptance
+  beyond official levels requires fine-tuning against 1.5 (and ideally the uncensored target).
+- **Handoff: optimize FP8 + Split-KV for sm86.** Current local implementation:
+  `vllm/v1/attention/ops/sm120_swa_splitkv.py` was extended with `KV_FP8`, `K_SCALE`,
+  `V_SCALE` (FP8 e5m2 KV loaded and dequantized to BF16 before `tl.dot`);
+  `vllm/v1/attention/backends/flashinfer.py` (`FIDecode` carries `block_tables`, `seq_lens`,
+  `qo_indptr`, `q_len_per_req`) dispatches eligible SWA/global-verify decode to that kernel,
+  leaving prefill/global single-token decode on FlashInfer; `flash_attn.py` has PR #75863's
+  Split-KV hook with the dispatch guard extended from family 120 to 86;
+  `attention.py` allows fp8_e5m2 for weight-only NVFP4/ModelOpt checkpoints;
+  `qwen3_dflash.py` skips the temporary draft `lm_head`. Measured FP8+Split-KV: 109.2 / 104.3 /
+  101.1 / 99.3 / 98.2 tok/s at 4.3K/16.6K/32.9K/65.7K/120.2K (K7, block64) and 200K 72.2 tok/s
+  with vision offload / 66.6 without. Optimization targets to reach 160 tok/s: tune Split-KV
+  `BLOCK_N` (64), split-count/occupancy, `num_warps`/`num_stages`, block sizes 32/64/128/256,
+  fuse e5m2 dequant into the dot/shared-memory path, reduce 32 MiB workspace/register pressure,
+  and test a dedicated FP8 FA2 CUDA path on sm86.
+- Remaining ideas before calling 160 tok/s with FP8 KV done: (1) implement FP8 e5m2 KV in the
+  FlashAttention-2 CUDA kernels for sm86 (load FP8 KV and dequantize inside FA2, rebuild
+  `_vllm_fa2_C`) instead of the FlashInfer + Split-KV split path; (2) tune the Split-KV kernel
+  itself on sm86: BLOCK_N 64, split counts/occupancy, num_warps/num_stages, block-size 256,
+  and fuse FP8 dequant with the dot path; (3) test `draft_lm_head_quantization` fp8 sharing and
+  DFlash K=3/5/7/10/15 with adaptive verification; (4) test other vLLM compilation/fusion passes
+  and scheduler settings, and a vLLM `fractional_q4` plugin for Tdamre OBLITERATUS weights.
+
+### Task-category sweep (final stack)
+
+Final uncensored FP8 e5m2 + Split-KV config (K=7, block 128, `max-model-len 204800`,
+utilization 0.92, vision on GPU), seed 4400, temperature 0, reasoning effort xhigh, 384 generated
+tokens. At each context length, categories share an identical filler prefix, so the first category
+pays cold prefill and the rest reuse the prefix cache; decode speed and vLLM draft-acceptance
+counters are per request. Raw rows:
+[data/muse-glimmer-15-category-sweep.csv](data/muse-glimmer-15-category-sweep.csv).
+
+![Muse Glimmer 1.5 task-category sweep](data/muse-glimmer-15-category-sweep.png)
+
+| Filled context | Prose | Code | JSON | Math | QA | Overall decode | Acceptance |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4K | 183.4 | 126.9 | 114.7 | 163.7 | 137.7 | **145.3** | 45.7% |
+| 16K | 137.2 | 122.6 | 129.0 | 179.1 | 135.2 | **140.6** | 47.4% |
+| 65K | 104.2 | 121.4 | 110.7 | 150.4 | 107.9 | **118.9** | 41.6% |
+| 120K | 116.5 | 111.2 | 95.5 | 114.7 | 109.2 | **109.4** | 42.3% |
+| 200K | 69.9 | 68.1 | 80.3 | 134.1 | 79.3 | **86.3** | 38.3% |
+
+- Overall decode average across all 25 runs: **120.1 tok/s**, draft acceptance **42.9%**,
+  weighted mean acceptance length **4.00**. Per-category averages across contexts: prose 122.2,
+  code 110.0, JSON 106.0, math 148.4, QA 113.9 tok/s. Math/reasoning is consistently fastest;
+  prose acceptance varies most with context, and at 200K the average falls to 86.3 tok/s.
+- Cold prefill at 4K/16K/65K/120K/200K: 1,323 / 1,321 / 1,176 / 1,053 / 914 tok/s.
+- `muse-glimmer-15-vllm-long-context.png` and `muse-glimmer-15-uncensored-tensorfold.png` were
+  regenerated with the **category-average** curve added alongside the single-prompt sweeps.
+
+### Optimized SM86 FP8 Split-KV (`vllm-muse`, single-GPU & dual-GPU TP=2)
+
+Replaced the naive `fp8_e5m2 -> fp32 * scale -> bf16` Split-KV patch and fixed FlashInfer
+host/graph overhead in `engines/vllm-muse/sm86-fp8-splitkv.patch`:
+
+- **Custom SM86 FP8 E5M2 Triton Split-KV kernel (`sm120_swa_splitkv.py`):** bit-exact
+  `(u8.to(u16) << 8).bitcast(fp16)` dequant, folded `k_scale`/`v_scale`, exact FP32 QK logits
+  with in-place 142 TFLOPs FP16 PV accumulation (`0` register spills, `40 KiB` SMEM, 2 CTAs/SM
+  at `BLOCK_M=64, BLOCK_N=64, num_warps=4`), contiguous per-split tile ranges, NaN-safe index
+  clamping (`safe_keys = tl.minimum(keys, seqlen_k - 1)`), and vectorized Stage-2 combine.
+- **Zero-sync & FULL CUDA graphs (`flashinfer.py`):** enabled `UNIFORM_BATCH` CUDA graphs and
+  `supports_draft_decode_metadata_update` for non-causal SM86 `fp8_e5m2` DFlash-2 draft layers,
+  routed non-causal draft decode through Split-KV, and bypassed FlashInfer's per-step CPU
+  `seq_lens.cpu()` sync and decode planning (`FIDecode(wrapper=None)`), also shrinking CUDA graph
+  memory (`0.12 -> 0.07 GiB`) and expanding the single-GPU KV pool from `247,528` to `271,523`
+  tokens with vision on GPU.
+
+#### Single-GPU 5-category sweep (unthrottled 350W RTX 3090, `K=7`, zero cooldowns)
+
+Same 5 categories (`prose, code, json, math, qa`), temperature 0, reasoning effort `xhigh`, 384
+output tokens, straight through (`0 us` SW/HW thermal slowdown across all three runs). Raw CSVs:
+[base Opt FP8](data/muse-glimmer-15-fp8-splitkv-base.csv),
+[base Stock BF16 + PR #75863](data/muse-glimmer-15-fp8-splitkv-bf16.csv),
+[uncensored Opt FP8](data/muse-glimmer-15-fp8-splitkv-uncensored.csv).
+
+![Optimized SM86 FP8 Split-KV sweep comparison](data/muse-glimmer-15-fp8-splitkv-opt.png)
+
+![Single-GPU inference engine comparison on 1x RTX 3090](data/muse-glimmer-15-single-gpu-engines.png)
+
+| Filled context | Base Opt FP8 (vision on GPU) | Base Stock BF16 + PR #75863 (vision offloaded) | Uncensored Opt FP8 (vision on GPU) | Uncensored Pre-Opt FP8 (before opt) |
+|---|---:|---:|---:|---:|
+| 4K | **173.0 tok/s** (`24.23 ms`) | 182.6 tok/s (`24.30 ms`) | **165.4 tok/s** (`24.27 ms`) | 145.3 tok/s (`29.80 ms`) |
+| 16K | **172.1 tok/s** (`24.60 ms`) | 166.8 tok/s (`24.70 ms`) | **177.4 tok/s** (`24.63 ms`) | 140.6 tok/s (`31.13 ms`) |
+| 65K | **163.2 tok/s** (`25.85 ms`) | 155.2 tok/s (`26.16 ms`) | **152.4 tok/s** (`25.89 ms`) | 118.9 tok/s (`33.60 ms`) |
+| 120K | **141.5 tok/s** (`27.19 ms`) | 136.2 tok/s (`27.78 ms`) | **143.0 tok/s** (`27.20 ms`) | 109.4 tok/s (`34.40 ms`) |
+| 200K | **129.6 tok/s** (`29.15 ms`) | 133.1 tok/s (`30.08 ms`) | **129.7 tok/s** (`29.15 ms`) | 86.3 tok/s (`44.15 ms`) |
+
+- Optimized FP8 beats Stock BF16 + PR #75863 on step latency and cold prefill (`1,375 → 934` vs
+  `1,363 → 931 tok/s`) at every context length (up to `0.93 ms/step` faster at 200K), keeps the
+  vision encoder on GPU without CPU offload, and expands the KV pool (`271,523` vs `249,211`
+  tokens). Uncensored Opt FP8 averages **153.6 tok/s** across 4K–200K (+28% vs pre-opt 120.1
+  tok/s; +50% at 200K).
+
+#### Dual-GPU TP=2 concurrency (`muse-glimmer-1.5-uncensored-tp2`, 2× 350W RTX 3090, PCIe)
+
+Uncensored NVFP4 + DFlash-2 (`K=7`), `-tp 2 --disable-custom-all-reduce`, vision on GPU,
+`--max-num-seqs 4`, `--gpu-memory-utilization 0.80` (leaves ~680 MiB headroom for GNOME on GPU 0;
+weights `9.57 GiB`/card, KV pool **`2,181,867` tokens = `10.65×` 200K**; ~2.9M headless at
+`0.92`). Distinct prompt prefixes per concurrent agent (`code / prose / json / math`), 384 output
+tokens, zero cooldowns (`0.0s` thermal slowdown on both GPUs across the entire sweep; peak
+`82.9 °C` GPU 0 / `70.2 °C` GPU 1). Raw rows:
+[data/muse-glimmer-15-tp2-concurrency.csv](data/muse-glimmer-15-tp2-concurrency.csv).
+
+![Muse Glimmer 1.5 TP=2 concurrency on 2x RTX 3090](data/muse-glimmer-15-tp2-concurrency.png)
+
+| Concurrency | Context / agent (Total KV) | Per-agent decode (`tok/s`) | Aggregate decode (sum / wall `tok/s`) | Cold prefill agg (`tok/s` / max TTFT) |
+|---|---:|---:|---:|---:|
+| 1× agent | 4K (`4K`) | **198.9** | 198.9 / 198.9 | 1,795 (`2.3s`) |
+| 1× agent | 32K (`32K`) | **200.6** | 200.6 / 200.6 | 1,739 (`18.8s`) |
+| 1× agent | 120K (`120K`) | **185.0** | 185.0 / 185.0 | 1,490 (`80.5s`) |
+| 1× agent | 200K (`200K`) | **153.1** | 153.1 / 153.1 | 1,316 (`151.9s`) |
+| 2× agents | 4K (`8K`) | **167.3** | **334.7** / 315.7 | 1,792 (`4.5s`) |
+| 2× agents | 32K (`65K`) | **152.3** | **304.6** / 282.9 | 1,709 (`38.3s`) |
+| 2× agents | 120K (`240K`) | **137.9** | **275.7** / 237.2 | 1,490 (`161.0s`) |
+| 2× agents | 200K (`400K`) | **137.9** | **275.8** / 255.6 | 1,332 (`300.3s`) |
+| 4× agents | 4K (`16K`) | **128.6** | **514.4** / 416.7 | 1,770 (`9.1s`) |
+| 4× agents | 32K (`131K`) | **129.0** | **516.1** / 408.1 | 1,721 (`76.0s`) |
+| 4× agents | 120K (`480K`) | **107.7** | **430.7** / 334.9 | 1,474 (`325.4s`) |
+| 4× agents | 200K (`800K`) | **94.9** | **379.7** / 334.5 | 1,325 (`603.7s`) |
+
 ## Two RTX 3090s: Qwen4-35B-A3B on vLLM, tensor parallel
 
 Measured on 2026-12-04 on both cards without an NVLink bridge (PCIe 4.0 x8 each). GPU 0 also
