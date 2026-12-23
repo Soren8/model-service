@@ -410,10 +410,7 @@ Measured on GPU 1 on 2026-12-23: one fresh prompt per point (distinct seeds, sam
 both engines, no prefix-cache hits), 384 generated tokens, temperature 0, reasoning effort
 `xhigh`. Both engines have vision enabled. Prefill is prompt tokens over time to first streamed
 token; decode is (completion tokens - 1) over the span from first to last streamed token. This is
-not the cached second-pass method in [Method](#method); raw rows are in
-[data/muse-glimmer-15-context-sweep.csv](data/muse-glimmer-15-context-sweep.csv).
-
-![Muse Glimmer 1.5 filled-context speed](data/muse-glimmer-15-context-sweep.png)
+not the cached second-pass method in [Method](#method).
 
 Each cell is prefill / decode, tok/s.
 
@@ -463,11 +460,8 @@ Each cell is prefill / decode, tok/s.
 
 ### FP8 KV and PR #75863 long-context fixes
 
-Same prompt method and settings as above. Raw rows are in
-[data/muse-glimmer-15-vllm-long-context.csv](data/muse-glimmer-15-vllm-long-context.csv).
+Same prompt method and settings as above.
 Each cell is prefill / decode, tok/s; all vLLM runs use DFlash-2 and CPU-offloaded vision.
-
-![Muse Glimmer vLLM long-context fixes](data/muse-glimmer-15-vllm-long-context.png)
 
 | Filled context (tokens) | vLLM BF16 baseline | vLLM FP8 e5m2 | vLLM BF16 + PR #75863 |
 |---|---:|---:|---:|
@@ -501,9 +495,7 @@ Each cell is prefill / decode, tok/s; all vLLM runs use DFlash-2 and CPU-offload
 
 ### Uncensored checkpoints on vLLM and TensorFold
 
-Same prompt method/settings, seed 4400; full data in
-[data/muse-glimmer-15-uncensored-tensorfold.csv](data/muse-glimmer-15-uncensored-tensorfold.csv).
-Decode tok/s:
+Same prompt method/settings, seed 4400. Decode tok/s:
 
 | Setup | 4.3K | 16.6K | 32.9K | 65.7K | 120.2K |
 |---|---:|---:|---:|---:|---:|
@@ -511,8 +503,6 @@ Decode tok/s:
 | vLLM, d3vilbug uncensored NVFP4, FP8 e5m2 K=15 | 95.8 | 90.0 | 90.0 | 84.8 | 94.1 |
 | TensorFold 1.4.9, d3vilbug uncensored NVFP4 | 36.5 | 32.4 | 33.4 | 34.6 | 28.5 |
 | TensorFold 1.4.9, Tdamre INT4-OBLITERATUS (`fractional_q4`) | 93.3 | 84.8 | 81.9 | 67.6 | 49.6 |
-
-![Muse Glimmer 1.5 uncensored on vLLM and TensorFold](data/muse-glimmer-15-uncensored-tensorfold.png)
 
 - **vLLM uncensored:** `d3vilbug/Muse-Glimmer-1.5-30B-Uncensored-NVFP4` (17.4 GB, OpenUncensored
   edit re-encoded into Meta's ModelOpt NVFP4 layout, vision byte-identical) loads and serves in
@@ -565,9 +555,6 @@ Decode tok/s:
   at **200K: 66.6 tok/s decode, 913.2 tok/s prefill**. CPU-offloading vision remains the choice
   for >256K context: it gives a **528,301-token pool at max-model-len 524288** and **72.2 tok/s**
   at 200K.
-- Graph PNGs updated: `data/muse-glimmer-15-vllm-long-context.png` (adds uncensored FP8+Split-KV
-  to the vLLM baseline/FP8/PR curves) and `data/muse-glimmer-15-uncensored-tensorfold.png` (adds
-  the final FP8+Split-KV curve alongside TensorFold).
 - Stock-vs-uncensored A/B (same prompts seed 4400, DFlash K=7, vision path; vLLM
   `/metrics` deltas): FP8+Split-KV no-offload: stock **134.1 / 102.8 / 104.8 tok/s** at 4.3K /
   65.7K / 120.2K with **33.6%** draft acceptance (2.35 accepted/draft, mean length 3.35);
@@ -611,16 +598,13 @@ Decode tok/s:
   DFlash K=3/5/7/10/15 with adaptive verification; (4) test other vLLM compilation/fusion passes
   and scheduler settings, and a vLLM `fractional_q4` plugin for Tdamre OBLITERATUS weights.
 
-### Task-category sweep (final stack)
+### Task-category sweep (pre-optimization baseline)
 
-Final uncensored FP8 e5m2 + Split-KV config (K=7, block 128, `max-model-len 204800`,
+Pre-optimization uncensored FP8 e5m2 + Split-KV config (K=7, block 128, `max-model-len 204800`,
 utilization 0.92, vision on GPU), seed 4400, temperature 0, reasoning effort xhigh, 384 generated
 tokens. At each context length, categories share an identical filler prefix, so the first category
 pays cold prefill and the rest reuse the prefix cache; decode speed and vLLM draft-acceptance
-counters are per request. Raw rows:
-[data/muse-glimmer-15-category-sweep.csv](data/muse-glimmer-15-category-sweep.csv).
-
-![Muse Glimmer 1.5 task-category sweep](data/muse-glimmer-15-category-sweep.png)
+counters are per request.
 
 | Filled context | Prose | Code | JSON | Math | QA | Overall decode | Acceptance |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -635,8 +619,6 @@ counters are per request. Raw rows:
   code 110.0, JSON 106.0, math 148.4, QA 113.9 tok/s. Math/reasoning is consistently fastest;
   prose acceptance varies most with context, and at 200K the average falls to 86.3 tok/s.
 - Cold prefill at 4K/16K/65K/120K/200K: 1,323 / 1,321 / 1,176 / 1,053 / 914 tok/s.
-- `muse-glimmer-15-vllm-long-context.png` and `muse-glimmer-15-uncensored-tensorfold.png` were
-  regenerated with the **category-average** curve added alongside the single-prompt sweeps.
 
 ### Optimized SM86 FP8 Split-KV (`vllm-muse`, single-GPU & dual-GPU TP=2)
 
@@ -860,8 +842,6 @@ drafts and `--max-num-batched-tokens 8192`; d adds `draftw8,w8dense`, the reposi
 
 #### Tuning the overlay build
 
-![Stock vLLM against the sm_86 kernel overlays](data/qwen4-vllm-2x3090-kernels.png)
-
 Two configurations hold four requests at about 200K each (full grids, CSV setups
 `qwen4-vllm-f247-final-exact` and `qwen4-vllm-f247-final-w8`), both with FP8 KV and the default
 `--max-num-batched-tokens` of 2,048:
@@ -949,8 +929,6 @@ GPTQ to INT4 at group size 128, against group size 32 in the stock checkpoint; M
 in BF16). It loads on the stage d stack unchanged: the sm_86 skinny GEMM attaches to the same 40
 modules, the int8 dense path to the same 352 and the MTP draft head gets its int8 copy. The KV
 pool is 764,601 tokens against 994,690 for stock at the same `--gpu-memory-utilization 0.875`.
-
-![Heretic W4A16 against stock W4A16](data/qwen4-heretic-vllm-2x3090.png)
 
 Cached-pass generation speed in tok/s, MTP 2, FP8 KV, no looping (`qwen4-heretic-w4a16-vllm-f247-ov-d-mtp2`
 against `qwen4-vllm-f247-ov-d-mtp2`):
@@ -1043,8 +1021,6 @@ tensor parallel over both cards, CSV setups `qwen4-vllm-f247-ov-d-loop2-mtp2` an
   architecture name. The looped class is registered as `Qwen4MoeForConditionalGeneration`
   instead.
 
-![Looped against non-looped](data/qwen4-vllm-2x3090-looped.png)
-
 Generation with the prompt already cached, total tok/s:
 
 | Requests × context each | Not looped | 2 passes | 3 passes |
@@ -1099,10 +1075,6 @@ without Docker: `whole` edit format, two attempts per problem, sampling left to 
 | Qwen3.8-27B Coletti uncensored (`albinwoo/Qwen3.8-27B-Uncensored-oQ4e-fp16` cast to BF16), TensorFold 1.3.8, one instance per RTX 3090, DFlash2 drafter, FP8 KV, 70K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread per instance | 54/225 (24.0%) | 151/225 (67.1%) | 100% | C++ 16/26, Go 26/39, Java 28/47, JavaScript 35/49, Python 26/34, Rust 20/30 |
 | Qwen3.8-27B Coletti uncensored (`leminkozey/Qwen3.8-27B-Uncensored-W4A16-AutoRound`, BF16 embedding and head), vLLM `f247de72b` on two RTX 3090s, z-lab DFlash2 at 7 drafts, FP8 KV, 131K window, reasoning effort medium, 32,768-token output cap, 2 threads | 53/225 (23.6%) | 148/225 (65.8%) | 100% | C++ 15/26, Go 26/39, Java 28/47, JavaScript 35/49, Python 25/34, Rust 19/30 |
 | Qwen3.8-27B OBLITERATED (`Honkware/Qwen3.8-27B-OBLITERATED-exl3-4.0bpw`, language model unchanged, stock chat template), TensorFold 1.3.8 on one RTX 3090, DFlash2 drafter, FP8 KV, 80K window, `--reasoning-effort medium --max-tokens 32768`, 1 thread | 12/225 (5.3%) | 56/225 (24.9%) | 98.2% | C++ 8/26, Go 11/39, Java 5/47, JavaScript 18/49, Python 9/34, Rust 5/30 |
-
-![Qwen4-35B-A3B by language](data/qwen4-aider-polyglot.png)
-
-![Qwen3.8-27B by language](data/qwen38-27b-aider-polyglot.png)
 
 ![All runs by language](data/aider-polyglot-comparison.png)
 
