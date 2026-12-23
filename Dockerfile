@@ -6,6 +6,7 @@ ARG ENGINE_LLAMACPP_SENSENOVA_LOOP=off
 ARG ENGINE_LIGHTLLM_SENSENOVA_LOOP=off
 ARG ENGINE_TENSORFOLD=off
 ARG ENGINE_VLLM_QWEN4=off
+ARG ENGINE_VLLM_MUSE=off
 
 # SenseNova Loop is not in a llama.cpp release yet. This engine builds the
 # upstream pull request (ggml-org/llama.cpp#32588) at a pinned commit.
@@ -266,6 +267,72 @@ WORKDIR /opt/engines/vllm-qwen4
 
 FROM vllm-qwen4-${ENGINE_VLLM_QWEN4} AS vllm-qwen4
 
+# Muse Glimmer 1.5 30B NVFP4 + DFlash-2 on one or two RTX 3090s (sm_86).
+# Uses pinned nightly vLLM 0.36.0rc1.dev648+g1d6fc7f9a with the SM86 FP8 E5M2
+# Split-KV kernel + zero-sync/FULL-CG FlashInfer patch (sm86-fp8-splitkv.patch).
+FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867 AS vllm-muse-on
+ARG VLLM_MUSE_COMMIT=1d6fc7f9a8b53b846348326ddf8ed9b91340a260
+ARG VLLM_MUSE_WHEEL_URL="https://wheels.vllm.ai/${VLLM_MUSE_COMMIT}/vllm-0.36.0rc1.dev648%2Bg1d6fc7f9a-cp311-abi3-manylinux_2_28_x86_64.whl"
+ARG VLLM_MUSE_WHEEL_SHA256=f529e3aefdc40cac3344ad6fa527b6323f67dd628c196b0fa9ab1360e8527b1b
+ARG VLLM_MUSE_PYTHON=3.12.16
+ARG UV_VERSION=0.13.12
+ARG UV_SHA256=c08c4ed6732dbf98df97084193c0bf37e377ffac7ea84be32e6ffd00e04c4b33
+ARG BUILD_JOBS=2
+ENV DEBIAN_FRONTEND=noninteractive \
+    UV_PYTHON_INSTALL_DIR=/opt/engines/vllm-muse/python \
+    UV_PYTHON_DOWNLOADS=manual \
+    UV_NO_CACHE=1 \
+    UV_LINK_MODE=copy \
+    VLLM_MUSE_SITE=/opt/engines/vllm-muse/venv/lib/python3.12/site-packages
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git build-essential \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/uv.tar.gz \
+    "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
+    && tar -xzf /tmp/uv.tar.gz -C /tmp \
+    && echo "${UV_SHA256}  /tmp/uv-x86_64-unknown-linux-gnu/uv" | sha256sum -c - \
+    && install -m 755 /tmp/uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv \
+    && rm -rf /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu
+RUN uv python install "${VLLM_MUSE_PYTHON}" \
+    && uv venv --python "${VLLM_MUSE_PYTHON}" --python-preference only-managed /opt/engines/vllm-muse/venv
+COPY engines/vllm-muse/requirements.txt /tmp/vllm-muse-requirements.txt
+RUN uv pip install --python /opt/engines/vllm-muse/venv/bin/python --no-deps \
+    --index-url https://pypi.org/simple \
+    --extra-index-url https://download.pytorch.org/whl/cu130 \
+    --index-strategy unsafe-best-match \
+    -r /tmp/vllm-muse-requirements.txt \
+    && rm /tmp/vllm-muse-requirements.txt
+RUN curl -fsSL -o /tmp/vllm-0.36.0rc1.dev648+g1d6fc7f9a-cp311-abi3-manylinux_2_28_x86_64.whl \
+    "${VLLM_MUSE_WHEEL_URL}" \
+    && echo "${VLLM_MUSE_WHEEL_SHA256}  /tmp/vllm-0.36.0rc1.dev648+g1d6fc7f9a-cp311-abi3-manylinux_2_28_x86_64.whl" | sha256sum -c - \
+    && uv pip install --python /opt/engines/vllm-muse/venv/bin/python --no-deps \
+    /tmp/vllm-0.36.0rc1.dev648+g1d6fc7f9a-cp311-abi3-manylinux_2_28_x86_64.whl \
+    && rm /tmp/vllm-0.36.0rc1.dev648+g1d6fc7f9a-cp311-abi3-manylinux_2_28_x86_64.whl
+COPY engines/vllm-muse/ /tmp/vllm-muse/
+RUN cd "${VLLM_MUSE_SITE}" \
+    && git apply /tmp/vllm-muse/sm86-fp8-splitkv.patch \
+    && find "${VLLM_MUSE_SITE}/vllm" -name __pycache__ -prune -exec rm -rf {} +
+RUN cu13="${VLLM_MUSE_SITE}/nvidia/cu13" home=/opt/engines/vllm-muse/cuda13-home \
+    && mkdir -p "${home}/lib64" \
+    && ln -s "${cu13}/bin" "${cu13}/include" "${cu13}/nvvm" "${home}/" \
+    && ln -s "${cu13}"/lib/* "${home}/lib64/" \
+    && ln -s libcudart.so.13 "${home}/lib64/libcudart.so" \
+    && cp -a /tmp/vllm-muse/shmfix /opt/engines/vllm-muse/shmfix
+RUN export CUDA_HOME=/opt/engines/vllm-muse/cuda13-home \
+        FLASHINFER_WORKSPACE_BASE=/opt/engines/vllm-muse/cache \
+        FLASHINFER_CUDA_ARCH_LIST=8.6 \
+        MAX_JOBS="${BUILD_JOBS}" \
+        PATH="/opt/engines/vllm-muse/venv/bin:/opt/engines/vllm-muse/cuda13-home/bin:${PATH}" \
+    && /opt/engines/vllm-muse/venv/bin/python -c "\
+from flashinfer.jit.topk import gen_topk_module; \
+gen_topk_module().build_and_load()" \
+    && rm -rf /tmp/vllm-muse
+
+FROM scratch AS vllm-muse-off
+WORKDIR /opt/engines/vllm-muse
+
+FROM vllm-muse-${ENGINE_VLLM_MUSE} AS vllm-muse
+
 FROM rust:1.98.0-slim-bookworm@sha256:1469a27c125cb5a3aebfa4f4e4665d935b02fb72cc093b2c974b3d740e43f157 AS service
 ARG BUILD_JOBS=2
 ENV CARGO_BUILD_JOBS=${BUILD_JOBS}
@@ -290,6 +357,7 @@ COPY --from=llamacpp /opt/engine/ /opt/engines/llamacpp/
 COPY --from=lightllm-sensenova-loop /opt/engines/lightllm-sensenova-loop/ /opt/engines/lightllm-sensenova-loop/
 COPY --from=tensorfold /opt/engine/ /opt/engines/tensorfold/
 COPY --from=vllm-qwen4 /opt/engines/vllm-qwen4/ /opt/engines/vllm-qwen4/
+COPY --from=vllm-muse /opt/engines/vllm-muse/ /opt/engines/vllm-muse/
 COPY --from=service /build/target/release/model-service /usr/local/bin/model-service
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/model-service"]

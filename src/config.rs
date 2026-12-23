@@ -189,7 +189,8 @@ mod tests {
     #[test]
     fn example_config_is_valid() {
         let config = Config::from_toml_str(include_str!("../config/example.toml")).unwrap();
-        assert_eq!(config.models[0].id, "qwen3.8-27b-coletti");
+        assert_eq!(config.models[0].id, "muse-glimmer-1.5-uncensored");
+        assert_eq!(config.models[1].id, "muse-glimmer-1.5-uncensored-tp2");
     }
 
     const VALID: &str = r#"

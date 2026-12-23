@@ -56,8 +56,9 @@ argument for other GPUs.
 
 The image always contains engine `llamacpp`. The other engines are built only
 when their switch is set to `on` in `.env`: `ENGINE_LLAMACPP_SENSENOVA_LOOP`,
-`ENGINE_LIGHTLLM_SENSENOVA_LOOP`, `ENGINE_TENSORFOLD` and `ENGINE_VLLM_QWEN4`. A
-model whose engine was not built fails to load.
+`ENGINE_LIGHTLLM_SENSENOVA_LOOP`, `ENGINE_TENSORFOLD`, `ENGINE_VLLM_QWEN4` and
+`ENGINE_VLLM_MUSE` (default `on`). A model whose engine was not built fails to
+load.
 
 ## Models
 
@@ -66,13 +67,62 @@ AWQ or NVFP4 4-bit for safetensors, and a 4-bit KV cache where the engine has
 one. It is the sweet spot between speed, VRAM and quality, so add a model at
 4 bits first and use a larger quant only when there is a measured reason to.
 
+### Muse Glimmer 1.5 30B uncensored (`muse-glimmer-1.5-uncensored` & `muse-glimmer-1.5-uncensored-tp2`)
+
+The default model (`muse-glimmer-1.5-uncensored`, single-GPU RTX 3090): first
+in `config/example.toml`, and it answers to `local` and `local-model`. Engine
+`vllm-muse` is built with `ENGINE_VLLM_MUSE=on` (the default in `.env.example`
+and `compose.yaml`) from the pinned nightly vLLM wheel
+`0.36.0rc1.dev648+g1d6fc7f9a` (`wheels.vllm.ai`, SHA-256 verified) with
+`engines/vllm-muse/sm86-fp8-splitkv.patch` applied:
+
+- custom SM86 FP8 `e5m2` Split-KV Triton kernel (`sm120_swa_splitkv.py`) with
+  bit-exact `(u8 << 8)` E5M2→FP16 unpack, folded KV scales, and full-rate
+  142 TFLOPs FP16 PV accumulation (exact FP32 QK logits by default;
+  `VLLM_SM86_FP8_QK_FP16=1` opts into FP16 QK MMA);
+- zero-sync FlashInfer decode routing (`flashinfer.py`) with FULL CUDA graphs
+  enabled for both the target model and the non-causal DFlash-2 drafter;
+- `attention.py` guard relaxed to allow `fp8_e5m2` KV on weight-only NVFP4
+  checkpoints, and `qwen3_dflash.py` patched to skip the redundant 2.51 GiB
+  draft `lm_head` allocation so vision fits on a single 24 GB GPU with zero CPU
+  offload;
+- `shmfix/sitecustomize.py` + `VLLM_MQ_MAX_CHUNK_BYTES_MB=1` + `NCCL_CUMEM_*`
+  so tensor parallel fits within container `/dev/shm`.
+
+Weights are `d3vilbug/Muse-Glimmer-1.5-30B-Uncensored-NVFP4` under
+`$HF_CACHE_DIR/models/muse-glimmer-1.5-uncensored-nvfp4` with Meta's official
+`Muse-Glimmer-1.5-30B-NVFP4-assistant` DFlash-2 drafter (`K=7`) under
+`$HF_CACHE_DIR/models/muse-glimmer-1.5-nvfp4-assistant`, `HummingNvFp4` W4A16
+backend, `fp8_e5m2` KV cache, `FLASHINFER` backend, block size 128, vision
+encoder on GPU (`{"image":4,"video":0}`), and `204,800`-token window.
+
+- **Single-GPU (`muse-glimmer-1.5-uncensored`, `-tp 1`, utilization `0.92`):**
+  `271,523`-token KV pool (1 sequence up to 204,800 tokens). 5-category mean
+  decode (`prose, code, json, math, qa`, 350W RTX 3090): **165.4 / 177.4 /
+  152.4 / 143.0 / 129.7 tok/s** at `4K / 16K / 65K / 120K / 200K` (`24.3–29.2
+  ms/step`, cold prefill `1,366 → 933 tok/s`).
+- **Dual-GPU (`muse-glimmer-1.5-uncensored-tp2`, `-tp 2`, `MODEL_SERVICE_GPU=0,1`,
+  `--max-num-seqs 4`, utilization `0.80`):** `2,181,867`-token KV pool
+  (`10.65×` 200K beside a desktop on GPU 0; ~2.9M headless at `0.92`). Move
+  `aliases = ["local", "local-model"]` (and `--served-model-name`) to this
+  entry to make dual-GPU the default. Measured at 2× 350W (`0.0s` thermal
+  slowdown):
+
+  | Concurrency | 4K | 32K | 120K | 200K |
+  |---|---:|---:|---:|---:|
+  | 1× agent (tok/s) | 198.9 | 200.6 | 185.0 | 153.1 |
+  | 2× agents (each / agg) | 167.3 / 334.7 | 152.3 / 304.6 | 137.9 / 275.7 | 137.9 / 275.8 |
+  | 4× agents (each / agg) | 128.6 / 514.4 | 129.0 / 516.1 | 107.7 / 430.7 | 94.9 / 379.7 |
+
+  Cold aggregate prefill: `1,795 / 1,739 / 1,490 / 1,325 tok/s` across `4K /
+  32K / 120K / 200K`. Details in [docs/benchmarks.md](docs/benchmarks.md).
+
 ### Qwen3.8-27B Coletti uncensored (`qwen3.8-27b-coletti`)
 
-The default model: first in `config/example.toml`, and it answers to `local`
-and `local-model` as well. Engine `vllm` is the unpatched vLLM tree of the
+Engine `vllm` is the unpatched vLLM tree of the
 [`vllm-qwen4`](#vllm-for-qwen4-on-two-rtx-3090s-vllm-qwen4) build, without its
 overlays or KV patches, so it needs `ENGINE_VLLM_QWEN4=on` and both GPUs
-(`MODEL_SERVICE_GPU=0,1`), the defaults in `.env.example`.
+(`MODEL_SERVICE_GPU=0,1`).
 
 Tensor parallel over both cards, FP8 KV, two requests of up to 131,072 tokens.
 Reasoning effort is `medium` unless a request sends `chat_template_kwargs:

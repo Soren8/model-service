@@ -7,6 +7,92 @@ load_timeout_secs = 300
 # VRAM the service may fill. Leave room for whatever else uses the GPU.
 vram_budget_mib = 23000
 
+# One or two RTX 3090s: ENGINE_VLLM_MUSE=on in .env. Runs vLLM 0.36.0rc1 nightly
+# with the SM86 FP8 E5M2 Split-KV kernel + zero-sync/FULL-CG FlashInfer patch.
+[engines.vllm-muse]
+command = ["/opt/engines/vllm-muse/venv/bin/python", "-m", "vllm.entrypoints.cli.main", "serve"]
+
+[engines.vllm-muse.env]
+PATH = "/opt/engines/vllm-muse/venv/bin:/opt/engines/vllm-muse/cuda13-home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+LD_LIBRARY_PATH = "/opt/engines/vllm-muse/cuda13-home/lib64:/usr/local/nvidia/lib:/usr/local/nvidia/lib64"
+CPATH = "/opt/engines/vllm-muse/python/cpython-3.12.16-linux-x86_64-gnu/include/python3.12"
+CUDA_HOME = "/opt/engines/vllm-muse/cuda13-home"
+PYTHONPATH = "/opt/engines/vllm-muse/shmfix"
+VLLM_NCCL_SO_PATH = "/opt/engines/vllm-muse/venv/lib/python3.12/site-packages/nvidia/nccl/lib/libnccl.so.2"
+FLASHINFER_WORKSPACE_BASE = "/opt/engines/vllm-muse/cache"
+FLASHINFER_CUDA_ARCH_LIST = "8.6"
+HF_HUB_OFFLINE = "1"
+VLLM_NO_USAGE_STATS = "1"
+DO_NOT_TRACK = "1"
+VLLM_USE_FLASHINFER_SAMPLER = "0"
+VLLM_SM86_FP8_QK_FP16 = "0"
+VLLM_MQ_MAX_CHUNK_BYTES_MB = "1"
+NCCL_P2P_DISABLE = "1"
+NCCL_CUMEM_ENABLE = "1"
+NCCL_CUMEM_HOST_ENABLE = "1"
+
+[[models]]
+id = "muse-glimmer-1.5-uncensored"
+engine = "vllm-muse"
+# Standard single-GPU RTX 3090 default: uncensored NVFP4 + DFlash-2 (K=7) with
+# SM86 FP8 e5m2 Split-KV and vision kept on GPU (no CPU offload). KV pool:
+# 271,523 tokens (204,800 max context, 1 sequence).
+vram_mib = 23000
+aliases = ["local", "local-model"]
+args = [
+    "/hf/models/muse-glimmer-1.5-uncensored-nvfp4",
+    "--served-model-name", "muse-glimmer-1.5-uncensored", "local", "local-model",
+    "--tensor-parallel-size", "1",
+    "--dtype", "bfloat16",
+    "--kv-cache-dtype", "fp8_e5m2",
+    "--attention-backend", "FLASHINFER",
+    "--block-size", "128",
+    "--max-model-len", "204800",
+    "--gpu-memory-utilization", "0.92",
+    "--no-enable-extensible-kv-cache",
+    "--enable-prefix-caching",
+    "--max-num-seqs", "1",
+    "--max-num-batched-tokens", "2048",
+    "--limit-mm-per-prompt", '{"image":4,"video":0}',
+    "--reasoning-parser", "muse",
+    "--enable-auto-tool-choice",
+    "--tool-call-parser", "muse",
+    "--kernel-config.linear_backend", "humming",
+    "--speculative-config", '{"method":"dflash","model":"/hf/models/muse-glimmer-1.5-nvfp4-assistant","num_speculative_tokens":7}',
+]
+
+[[models]]
+id = "muse-glimmer-1.5-uncensored-tp2"
+engine = "vllm-muse"
+# Dual-GPU RTX 3090 (MODEL_SERVICE_GPU=0,1): uncensored NVFP4 + DFlash-2 (K=7)
+# with SM86 FP8 e5m2 Split-KV and vision on GPU. Move aliases ["local",
+# "local-model"] here (and add them to --served-model-name) to make dual-GPU
+# the default. KV pool: 2,173,237 tokens at 0.80 util (10.6x 200K, leaves
+# headroom for a desktop on GPU 0); raise to 0.92 headless for ~2.9M tokens.
+vram_mib = 23000
+args = [
+    "/hf/models/muse-glimmer-1.5-uncensored-nvfp4",
+    "--served-model-name", "muse-glimmer-1.5-uncensored-tp2",
+    "--tensor-parallel-size", "2",
+    "--disable-custom-all-reduce",
+    "--dtype", "bfloat16",
+    "--kv-cache-dtype", "fp8_e5m2",
+    "--attention-backend", "FLASHINFER",
+    "--block-size", "128",
+    "--max-model-len", "204800",
+    "--gpu-memory-utilization", "0.80",
+    "--no-enable-extensible-kv-cache",
+    "--enable-prefix-caching",
+    "--max-num-seqs", "4",
+    "--max-num-batched-tokens", "2048",
+    "--limit-mm-per-prompt", '{"image":4,"video":0}',
+    "--reasoning-parser", "muse",
+    "--enable-auto-tool-choice",
+    "--tool-call-parser", "muse",
+    "--kernel-config.linear_backend", "humming",
+    "--speculative-config", '{"method":"dflash","model":"/hf/models/muse-glimmer-1.5-nvfp4-assistant","num_speculative_tokens":7}',
+]
+
 # Two RTX 3090s: MODEL_SERVICE_GPU=0,1 and ENGINE_VLLM_QWEN4=on in .env. The
 # vllm-qwen4 build's unpatched vLLM tree, without its Qwen4 overlays.
 [engines.vllm]
@@ -38,10 +124,9 @@ engine = "vllm"
 # 304,684 tokens measured with the vision tower on the stock 27B, 370,220 on
 # this build.
 vram_mib = 23000
-aliases = ["local", "local-model"]
 args = [
     "/hf/local/qwen38-27b-coletti-w4a16",
-    "--served-model-name", "qwen3.8-27b-coletti", "local", "local-model",
+    "--served-model-name", "qwen3.8-27b-coletti",
     "--max-model-len", "131072",
     "--max-num-seqs", "2",
     "--gpu-memory-utilization", "0.93",
