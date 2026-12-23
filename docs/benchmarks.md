@@ -294,11 +294,22 @@ Same method; rows are in the CSV under the setup names given.
 | Same with `--spec-type draft-mtp`, 1 × 200K, 23.1 GB (`qwen4-35b-a3b-llamacpp-q4-mtp-1x200k`) | 2K / 105K / 188K | 153 / 100 / 80 | | 2,774 / 3,203 / 2,913 |
 | Same with `--spec-type draft-mtp`, 2 × 110K, 23.3 GB (`qwen4-35b-a3b-llamacpp-q4-mtp-2x110k`; second column is 2 requests) | 2K / 105K | 166 / 109 | 237 / 136 | |
 
-![One RTX 3090: Qwen4-35B-A3B on llama.cpp and Qwen3.8-27B on TensorFold](data/qwen4-llamacpp-1x3090.png)
+![One RTX 3090: Qwen4-35B-A3B on Strata and llama.cpp](data/qwen4-llamacpp-1x3090.png)
 
-Generation with the prompt cached, total tok/s, one RTX 3090 with nothing offloaded. Qwen4 on
-llama.cpp by `--spec-draft-n-max` (CSV setups `qwen4-35b-a3b-llamacpp-q4-mtpN-1x200k`,
-`-2x110k`, `-4x50k`; the default is 3):
+Re-measured on one unthrottled RTX 3090 at 350 W (`0.0 s` thermal slowdown, distinct non-repeating
+prompts, warm mmap n-gram table, 384 generated tokens, temp 0; CSV in
+[data/qwen4-1gpu-350w.csv](data/qwen4-1gpu-350w.csv)):
+
+| Setup | Concurrency | 4K | 32K | 105K–120K | 188K–198K | Cold prefill (tok/s) |
+|---|---|---:|---:|---:|---:|---:|
+| Strata IQ3_XXS + DFlash-2 (`1× 262K`) | 1× | 256.5 | 206.8 | 208.5 (120K) | 186.3 (198K) | 1,628–2,230 |
+| `llama.cpp` b13641 UD-IQ4_XS MTP-2 (`1× 200K`) | 1× | 140.2 | 137.6 | 131.7 (120K) | 115.1 (188K) | 2,866–3,596 |
+| `llama.cpp` b13641 UD-IQ4_XS no-draft (`1× 200K`) | 1× | 125.8 | 124.3 | 114.5 (120K) | 108.8 (188K) | 3,256–3,748 |
+| `llama.cpp` b13641 UD-IQ4_XS MTP-2 (`2× 110K`) | 2× | 200.5 (100.2) | 167.1 (83.5) | 112.8 (56.4, 105K) | — | 3,122–3,189 |
+| `llama.cpp` b13641 UD-IQ4_XS MTP-2 (`4× 50K`) | 4× | 284.6 (71.2) | 224.4 (56.1) | 231.3 (57.8, 47K) | — | 3,037–3,191 |
+
+Prior draft-length ablation on `llama.cpp` `59b7165` (cached prompt, total tok/s, CSV setups
+`qwen4-35b-a3b-llamacpp-q4-mtpN-1x200k`, `-2x110k`, `-4x50k`; default is 3):
 
 | Draft tokens | 1 × 2K / 31K / 105K / 190K | 2 × 2K / 31K / 105K | 4 × 2K / 31K / 47K |
 |---|---|---|---|
@@ -960,14 +971,21 @@ the KV pool is 458,407 tokens at 2 passes and 345,132 at 3.
 
 ![Heretic W4A16 looped against no looping](data/qwen4-heretic-looped-vllm-2x3090.png)
 
-Cached-pass generation speed in tok/s, MTP 2, FP8 KV, vision tower loaded
-(`qwen4-heretic-w4a16-vllm-f247-ov-d-loop{2,3}-mtp2-vision`):
+Unthrottled 2× 350 W re-run (`0.0 s` thermal slowdown on both cards, zero cooldowns, Stage d
+overlays, MTP 2, FP8 KV, vision on GPU; `Jaython-Heretic` `670,796` KV tokens, Looped 3-pass
+`316,814` KV tokens; distinct non-repeating prompts, 384 generated tokens, temp 0). Raw rows in
+[data/qwen4-heretic-2x350w.csv](data/qwen4-heretic-2x350w.csv) and
+[data/qwen4-looped3-2x350w.csv](data/qwen4-looped3-2x350w.csv). Aggregate tok/s (per-agent in
+parentheses):
 
-| Requests | 2 passes (context: tok/s) | 3 passes (context: tok/s) |
-|---|---|---|
-| 1 | 2K: 209, 32K: 209, 110K: 228, 198K: 209 | 2K: 182, 32K: 190, 110K: 160, 198K: 168 |
-| 2 | 2K: 332, 32K: 318, 110K: 326, 198K: 280 | 2K: 255, 32K: 269, 110K: 248, 160K: 267 |
-| 4 | 2K: 458, 32K: 507, 105K: 524 | 2K: 375, 32K: 370, 64K: 469 |
+| Setup | Concurrency | 4K | 32K | 120K | 160K–198K | Cold prefill (tok/s) |
+|---|---|---:|---:|---:|---:|---:|
+| Jaython-Heretic | 1× | 218.3 | 240.8 | 242.4 | 239.3 (198K) | 5,157–6,003 |
+| Jaython-Heretic | 2× | 347.1 (173.6) | 416.8 (208.4) | 354.1 (177.0) | 342.6 (171.3, 198K) | 6,158–6,889 |
+| Jaython-Heretic | 4× | 566.1 (141.5) | 677.5 (169.4) | 659.4 (164.8) | 620.5 (155.1, 160K) | 6,564–7,210 |
+| Looped 3-Pass | 1× | 166.7 | 174.3 | 171.1 | 166.8 (198K) | 2,491–2,795 |
+| Looped 3-Pass | 2× | 248.1 (124.1) | 269.3 (134.6) | 282.2 (141.1) | 242.5 (121.3, 145K) | 2,549–3,268 |
+| Looped 3-Pass | 4× | 349.2 (87.3) | 479.7 (119.9) | 434.9 (108.7, 64K) | — | 3,521–3,799 |
 
 Four requests at 78K each on the 3-pass pool (91% of it) were preempted and re-prefilled
 (22 tok/s total), so that point is left out of the data; 64K each ran cleanly.
