@@ -70,7 +70,7 @@ one. It is the sweet spot between speed, VRAM and quality, so add a model at
 ### Muse Glimmer 1.5 30B uncensored (`muse-glimmer-1.5-uncensored` & `muse-glimmer-1.5-uncensored-tp2`)
 
 The default model (`muse-glimmer-1.5-uncensored`, single-GPU RTX 3090): first
-in `config/example.toml`, and it answers to `local` and `local-model`. Engine
+in `config/example.toml`, and it answers to `local`, `local-model`, and `local-uncensored`. Engine
 `vllm-muse` is built with `ENGINE_VLLM_MUSE=on` (the default in `.env.example`
 and `compose.yaml`) from the pinned nightly vLLM wheel
 `0.36.0rc1.dev648+g1d6fc7f9a` (`wheels.vllm.ai`, SHA-256 verified) with
@@ -104,7 +104,7 @@ encoder on GPU (`{"image":4,"video":0}`), and `204,800`-token window.
 - **Dual-GPU (`muse-glimmer-1.5-uncensored-tp2`, `-tp 2`, `MODEL_SERVICE_GPU=0,1`,
   `--max-num-seqs 4`, utilization `0.80`):** `2,181,867`-token KV pool
   (`10.65×` 200K beside a desktop on GPU 0; ~2.9M headless at `0.92`). Move
-  `aliases = ["local", "local-model"]` (and `--served-model-name`) to this
+  `aliases = ["local", "local-model", "local-uncensored"]` (and `--served-model-name`) to this
   entry to make dual-GPU the default. Measured at 2× 350W (`0.0s` thermal
   slowdown):
 

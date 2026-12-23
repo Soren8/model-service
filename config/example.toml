@@ -38,10 +38,10 @@ engine = "vllm-muse"
 # SM86 FP8 e5m2 Split-KV and vision kept on GPU (no CPU offload). KV pool:
 # 271,523 tokens (204,800 max context, 1 sequence).
 vram_mib = 23000
-aliases = ["local", "local-model"]
+aliases = ["local", "local-model", "local-uncensored"]
 args = [
     "/hf/models/muse-glimmer-1.5-uncensored-nvfp4",
-    "--served-model-name", "muse-glimmer-1.5-uncensored", "local", "local-model",
+    "--served-model-name", "muse-glimmer-1.5-uncensored", "local", "local-model", "local-uncensored",
     "--tensor-parallel-size", "1",
     "--dtype", "bfloat16",
     "--kv-cache-dtype", "fp8_e5m2",
